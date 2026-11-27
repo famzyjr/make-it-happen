@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import AuthPage from "./pages/AuthPage";
+import Dashboard from "./pages/Dashboard";
 
 function App() {
   const [theme, setTheme] = useState(
@@ -27,6 +28,7 @@ function App() {
             <LandingPage theme={theme} toggleTheme={toggleTheme} />
           }
         />
+
         <Route
           path="/login"
           element={
@@ -37,6 +39,7 @@ function App() {
             />
           }
         />
+
         <Route
           path="/signup"
           element={
@@ -47,6 +50,14 @@ function App() {
             />
           }
         />
+
+        <Route
+          path="/dashboard/*"
+          element={
+            <Dashboard theme={theme} toggleTheme={toggleTheme} />
+          }
+        />
+
         <Route
           path="*"
           element={
