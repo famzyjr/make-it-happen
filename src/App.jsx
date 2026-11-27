@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import AuthPage from "./pages/AuthPage";
 import Dashboard from "./pages/Dashboard";
+import { TaskProvider } from "./context/TaskContext";
 
 function App() {
   const [theme, setTheme] = useState(
@@ -20,6 +21,7 @@ function App() {
   };
 
   return (
+    <TaskProvider>
     <BrowserRouter>
       <Routes>
         <Route
@@ -66,6 +68,7 @@ function App() {
         />
       </Routes>
     </BrowserRouter>
+    </TaskProvider>
   );
 }
 
