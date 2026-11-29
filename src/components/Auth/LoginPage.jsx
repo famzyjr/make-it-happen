@@ -1,0 +1,139 @@
+
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+import AuthLayout from "../../components/auth/AuthLayout";
+import PasswordField from "../../components/auth/PasswordField";
+import { useAuth } from "../../context/AuthContext";
+
+const loginSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .min(1, "Email is required")
+    .email("Enter a valid email address"),
+
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters"),
+});
+
+export default function LoginPage() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+  const [submitError, setSubmitError] = useState("");
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm({
+    resolver: zodResolver(loginSchema),
+    defaultValues: {
+      email: "",
+      password: "",
+    },
+  });
+
+  function onSubmit(values) {
+    setSubmitError("");
+
+    try {
+      login(values.email);
+      navigate("/dashboard", { replace: true });
+    } catch {
+      setSubmitError("Something went wrong. Please try again.");
+    }
+  }
+
+  return (
+    <AuthLayout
+      title="Welcome back"
+      description="Sign in to continue organising your goals and getting things done."
+      footer={
+        <>
+          Don't have an account?{" "}
+          <Link
+            to="/register"
+            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+          >
+            Create an account
+          </Link>
+        </>
+      }
+    >
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="space-y-5"
+      >
+        {submitError && (
+          <p
+            role="alert"
+            className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
+          >
+            {submitError}
+          </p>
+        )}
+
+        <div>
+          <label
+            htmlFor="login-email"
+            className="mb-2 block text-sm font-semibold text-ink"
+          >
+            Email address
+          </label>
+
+          <input
+            id="login-email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={
+              errors.email ? "login-email-error" : undefined
+            }
+            {...register("email")}
+            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+          />
+
+          {errors.email && (
+            <p
+              id="login-email-error"
+              role="alert"
+              className="mt-2 text-xs font-medium text-red-700"
+            >
+              {errors.email.message}
+            </p>
+          )}
+        </div>
+
+        <PasswordField
+          id="login-password"
+          register={register("password")}
+          error={errors.password?.message}
+        />
+
+        <div className="flex justify-end">
+          <Link
+            to="/forgot-password"
+            className="text-sm font-semibold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="w-full rounded-xl bg-brand-600 px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isSubmitting ? "Signing in..." : "Sign in"}
+        </button>
+      </form>
+    </AuthLayout>
+  );
+}
