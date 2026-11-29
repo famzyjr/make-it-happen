@@ -1,27 +1,52 @@
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@theme {
+  --font-sans: "DM Sans", sans-serif;
+  --font-heading: "Plus Jakarta Sans", sans-serif;
+
+  --color-brand-50: #effaf6;
+  --color-brand-100: #d9f2e8;
+  --color-brand-500: #269b7c;
+  --color-brand-600: #168568;
+  --color-brand-700: #116b55;
+
+  --color-ink: #172b32;
+  --color-muted: #77838a;
+  --color-page: #f5f7f6;
+}
+
+:root {
+  font-family: "DM Sans", sans-serif;
+  color: #172b32;
+  background: #f5f7f6;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
 
 * {
   box-sizing: border-box;
 }
 
-html {
-  scroll-behavior: smooth;
-}
-
 body {
   margin: 0;
   min-width: 320px;
-  font-family: Inter, system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
 }
 
-button,
-a {
-  -webkit-tap-highlight-color: transparent;
+button, input, textarea, select {
+  font: inherit;
 }
 
 button {
   cursor: pointer;
+}
+
+::selection {
+  background: #d9f2e8;
+  color: #116b55;
 }
