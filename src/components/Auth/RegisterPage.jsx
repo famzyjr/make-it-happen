@@ -4,8 +4,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
-import AuthLayout from "../../components/auth/AuthLayout";
-import PasswordField from "../../components/auth/PasswordField";
+import AuthLayout from "../Auth/AuthLayout";
+import PasswordField from "./PasswordField";
 import { useAuth } from "../../context/AuthContext";
 
 const registerSchema = z

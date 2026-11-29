@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
-import AuthLayout from "../../components/auth/AuthLayout";
+import AuthLayout from "./AuthLayout";
 
 const schema = z.object({
   email: z
