@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
-import AuthLayout from "../Auth/AuthLayout";
+import AuthLayout from "./AuthLayout";
 import PasswordField from "./PasswordField";
 import { useAuth } from "../../context/AuthContext";
 
