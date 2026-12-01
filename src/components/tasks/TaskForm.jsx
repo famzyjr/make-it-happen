@@ -26,7 +26,7 @@ const defaultValues = {
 };
 
 const inputClass =
-  "w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20";
+  "w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-indigo-500/20";
 
 const labelClass = "mb-2 block text-sm font-medium text-gray-700";
 
@@ -165,7 +165,7 @@ export default function TaskForm({
         <button
           type="submit"
           disabled={isSubmitting}
-          className="rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-60"
+          className="rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bg-brand-500 disabled:opacity-60"
         >
           {initialData ? "Save changes" : "Create task"}
         </button>

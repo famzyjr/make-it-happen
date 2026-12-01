@@ -29,8 +29,8 @@ export default function TaskCard({
           aria-pressed={isCompleted}
           className={`mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
             isCompleted
-              ? "border-indigo-600 bg-brand-500 text-white"
-              : "border-gray-300 text-transparent hover:border-indigo-500"
+              ? " bg-brand-500 text-white"
+              : "border-gray-300 text-transparent hover:border-brand-600"
           }`}
         >
           {isCompleted && <Check size={14} aria-hidden="true" />}
@@ -75,7 +75,7 @@ export default function TaskCard({
           type="button"
           onClick={() => onEdit(task)}
           aria-label={`Edit ${task.title}`}
-          className="rounded-lg p-2 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-2 focus-visible:outline-indigo-600"
+          className="rounded-lg p-2 text-gray-500 hover:bg-indigo-50 hover:text-brand-600 focus-visible:outline-2 focus-visible:outline-brand-600"
         >
           <Pencil size={17} aria-hidden="true" />
         </button>
