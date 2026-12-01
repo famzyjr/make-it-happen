@@ -1,78 +1,101 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { storageService } from "../services/storageService";
 
 const TaskContext = createContext(null);
 
-
-
-function getInitialTasks() {
-  const savedTasks = storageService.getTasks();
-
-  // Use saved data, including an intentionally empty task list.
-  return savedTasks !== null ? savedTasks : initialTasks;
-}
+const initialTasks = [
+  {
+    id: "task-1",
+    title: "Review BCH 205",
+    description: "Revise nucleosides, nucleotides and DNA structure.",
+    category: "Education",
+    priority: "High",
+    dueDate: "",
+    estimatedMinutes: "60",
+    status: "In progress",
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: "task-2",
+    title: "Complete project documentation",
+    description: "Work on the Make It Happen project documentation.",
+    category: "Project",
+    priority: "Medium",
+    dueDate: "",
+    estimatedMinutes: "60",
+    status: "Pending",
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: "task-3",
+    title: "Organise study resources",
+    description: "Arrange lecture notes and study materials.",
+    category: "Personal",
+    priority: "Low",
+    dueDate: "",
+    estimatedMinutes: "30",
+    status: "Completed",
+    createdAt: new Date().toISOString(),
+  },
+];
 
 export function TaskProvider({ children }) {
-  const [tasks, setTasks] = useState(getInitialTasks);
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const savedTasks = localStorage.getItem("make-it-happen-tasks");
+      return savedTasks ? JSON.parse(savedTasks) : initialTasks;
+    } catch {
+      return initialTasks;
+    }
+  });
 
   useEffect(() => {
-    storageService.saveTasks(tasks);
+    localStorage.setItem("make-it-happen-tasks", JSON.stringify(tasks));
   }, [tasks]);
 
-  const addTask = (taskData) => {
+  function addTask(task) {
     const newTask = {
+      ...task,
       id: crypto.randomUUID(),
-      title: taskData.title.trim(),
-      description: taskData.description || "",
-      category: taskData.category || "Inbox",
-      priority: taskData.priority || "Medium",
-      dueDate: taskData.dueDate || "",
-      time: taskData.time || "",
-      completed: false,
-      subtasks: taskData.subtasks || [],
+      status: "Pending",
       createdAt: new Date().toISOString(),
     };
 
     setTasks((currentTasks) => [newTask, ...currentTasks]);
+  }
 
-    return newTask;
-  };
-
-  const updateTask = (taskId, updates) => {
+  function updateTask(id, updatedDetails) {
     setTasks((currentTasks) =>
       currentTasks.map((task) =>
-        task.id === taskId ? { ...task, ...updates } : task
+        task.id === id ? { ...task, ...updatedDetails } : task
       )
     );
-  };
+  }
 
-  const deleteTask = (taskId) => {
+  function deleteTask(id) {
     setTasks((currentTasks) =>
-      currentTasks.filter((task) => task.id !== taskId)
+      currentTasks.filter((task) => task.id !== id)
     );
-  };
+  }
 
-  const toggleTask = (taskId) => {
+  function toggleTask(id) {
     setTasks((currentTasks) =>
-      currentTasks.map((task) =>
-        task.id === taskId
-          ? { ...task, completed: !task.completed }
-          : task
-      )
-    );
-  };
+      currentTasks.map((task) => {
+        if (task.id !== id) return task;
 
-  const value = {
-    tasks,
-    addTask,
-    updateTask,
-    deleteTask,
-    toggleTask,
-  };
+        return {
+          ...task,
+          status:
+            task.status === "Completed" ? "Pending" : "Completed",
+        };
+      })
+    );
+  }
 
   return (
-    <TaskContext.Provider value={value}>
+    <TaskContext.Provider
+      value={{ tasks, addTask, updateTask, deleteTask, toggleTask }}
+    >
       {children}
     </TaskContext.Provider>
   );
@@ -82,7 +105,7 @@ export function useTasks() {
   const context = useContext(TaskContext);
 
   if (!context) {
-    throw new Error("useTasks must be used inside a TaskProvider");
+    throw new Error("useTasks must be used inside TaskProvider");
   }
 
   return context;
