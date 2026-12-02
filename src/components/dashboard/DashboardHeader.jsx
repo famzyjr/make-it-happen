@@ -18,7 +18,7 @@ export default function DashboardHeader({
           onClick={onMenuClick}
           aria-label="Open dashboard navigation"
           aria-controls="dashboard-sidebar"
-          className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-brand-600 lg:hidden"
+          className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo lg:hidden"
         >
           <Menu size={22} aria-hidden="true" />
         </button>
@@ -26,7 +26,7 @@ export default function DashboardHeader({
         <div className="lg:hidden">
           <Command
             size={23}
-            className="text-brand-600"
+            className="text-indigo"
             aria-hidden="true"
           />
         </div>
@@ -53,14 +53,14 @@ export default function DashboardHeader({
           <input
             type="search"
             placeholder="Search anything..."
-            className="w-64 rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-brand-600 focus:bg-white focus:ring-2 focus:ring-brand-100"
+            className="w-64 rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-indigo focus:bg-white focus:ring-2 focus:ring-brand-100"
           />
         </label>
 
         <button
           type="button"
           aria-label="Notifications"
-          className="relative rounded-xl border border-slate-100 p-2.5 text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+          className="relative rounded-xl border border-slate-100 p-2.5 text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo"
         >
           <Bell size={19} aria-hidden="true" />
           <span

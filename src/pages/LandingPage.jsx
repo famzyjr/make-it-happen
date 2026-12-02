@@ -167,7 +167,7 @@ function DashboardPreview() {
         <div className="mb-5 rounded-2xl border border-brand-100 p-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles size={17} className="text-brand-600" />
+              <Sparkles size={17} className="text-indigo" />
               <h4 className="font-semibold text-ink">Your next best step</h4>
             </div>
             <span className="rounded-full bg-brand-50 px-2 py-1 text-[10px] font-bold text-brand-700">
@@ -198,7 +198,7 @@ function DashboardPreview() {
                 className="flex items-center gap-3 rounded-xl bg-slate-50 p-3"
               >
                 {task.done ? (
-                  <CheckCircle2 size={19} className="text-brand-600" />
+                  <CheckCircle2 size={19} className="text-indigo" />
                 ) : (
                   <Circle size={19} className="text-slate-300" />
                 )}
@@ -246,26 +246,26 @@ export default function LandingPage() {
               <Command size={22} />
             </div>
             <span className="font-heading text-xl font-extrabold tracking-tight">
-              Make It <span className="text-brand-600">Happen.</span>
+              Make It <span className="text-indigo">Happen.</span>
             </span>
           </a>
 
           <div className="hidden items-center gap-8 md:flex">
             <a
               href="#features"
-              className="text-sm font-medium text-slate-600 hover:text-brand-600"
+              className="text-sm font-medium text-slate-600 hover:text-indigo"
             >
               Features
             </a>
             <a
               href="#how-it-works"
-              className="text-sm font-medium text-slate-600 hover:text-brand-600"
+              className="text-sm font-medium text-slate-600 hover:text-indigo"
             >
               How it works
             </a>
             <a
               href="#about"
-              className="text-sm font-medium text-slate-600 hover:text-brand-600"
+              className="text-sm font-medium text-slate-600 hover:text-indigo"
             >
               About
             </a>
@@ -274,13 +274,13 @@ export default function LandingPage() {
           <div className="hidden items-center gap-3 md:flex">
             <Link
               to="/login"
-              className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-600"
+              className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo"
             >
               Log in
             </Link>
             <Link
               to="/register"
-              className="flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700"
+              className="flex items-center gap-2 rounded-xl bg-indigo px-5 py-3 text-sm font-semibold text-white hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700"
             >
               Get started <ArrowUpRight size={16} />
             </Link>
@@ -327,7 +327,7 @@ export default function LandingPage() {
         <div className="relative mx-auto grid max-w-7xl items-center gap-16 lg:grid-cols-2">
           <div>
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-brand-100 bg-white px-4 py-2 shadow-sm">
-              <Sparkles size={15} className="text-brand-600" />
+              <Sparkles size={15} className="text-indigo" />
               <span className="text-xs font-semibold text-brand-700">
                 Your everyday AI productivity companion
               </span>
@@ -336,7 +336,7 @@ export default function LandingPage() {
             <h1 className="max-w-xl font-heading text-5xl font-extrabold leading-[1.12] tracking-tight text-ink sm:text-6xl lg:text-[4.3rem]">
               Less overwhelm.
               <br />
-              More <span className="text-brand-600">getting things</span> done.
+              More <span className="text-indigo">getting things</span> done.
             </h1>
 
             <p className="mt-6 max-w-lg text-base leading-8 text-slate-600 sm:text-lg">
@@ -348,7 +348,7 @@ export default function LandingPage() {
             <div className="mt-9 flex flex-col gap-3 sm:flex-row">
               <a
                 href="/register"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-7 py-4 text-sm font-bold text-white shadow-xl shadow-brand-600/20 transition hover:-translate-y-1 hover:bg-brand-700"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo px-7 py-4 text-sm font-bold text-white shadow-xl shadow-indigo/20 transition hover:-translate-y-1 hover:bg-brand-700"
               >
                 Start organising <ArrowRight size={18} />
               </a>
@@ -362,15 +362,15 @@ export default function LandingPage() {
 
             <div className="mt-9 flex flex-wrap items-center gap-x-6 gap-y-3 text-xs font-medium text-slate-500">
               <span className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-brand-600" />
+                <CheckCircle2 size={15} className="text-indigo" />
                 Simple to use
               </span>
               <span className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-brand-600" />
+                <CheckCircle2 size={15} className="text-indigo" />
                 Organise everything
               </span>
               <span className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-brand-600" />
+                <CheckCircle2 size={15} className="text-indigo" />
                 Make steady progress
               </span>
             </div>
@@ -447,7 +447,7 @@ export default function LandingPage() {
                   {step.description}
                 </p>
                 {index !== 2 && (
-                  <div className="absolute -right-4 top-12 z-10 hidden h-8 w-8 items-center justify-center rounded-full border border-slate-100 bg-white text-brand-600 shadow-sm md:flex">
+                  <div className="absolute -right-4 top-12 z-10 hidden h-8 w-8 items-center justify-center rounded-full border border-slate-100 bg-white text-indigo shadow-sm md:flex">
                     <ChevronRight size={17} />
                   </div>
                 )}
@@ -460,7 +460,7 @@ export default function LandingPage() {
       {/* About */}
       <section id="about" className="px-5 py-24 sm:px-8 lg:px-10">
         <div className="mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-2">
-          <div className="rounded-3xl bg-gradient-to-br from-brand-600 to-emerald-800 p-8 text-white sm:p-12">
+          <div className="rounded-3xl bg-gradient-to-br from-indigo to-emerald-800 p-8 text-white sm:p-12">
             <Sparkles size={30} className="mb-8 text-emerald-200" />
             <h2 className="font-heading text-3xl font-bold leading-tight sm:text-4xl">
               You don't have to figure everything out at once.
@@ -503,7 +503,7 @@ export default function LandingPage() {
                 <div key={item} className="flex items-start gap-3">
                   <CheckCircle2
                     size={19}
-                    className="mt-0.5 shrink-0 text-brand-600"
+                    className="mt-0.5 shrink-0 text-indigo"
                   />
                   <span className="text-sm font-medium text-slate-700">
                     {item}
@@ -546,11 +546,11 @@ export default function LandingPage() {
       <footer className="border-t border-slate-100 px-5 py-8 sm:px-8 lg:px-10">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-5 sm:flex-row">
           <a href="#" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo text-white">
               <Command size={17} />
             </div>
             <span className="font-heading font-bold">
-              Make It <span className="text-brand-600">Happen.</span>
+              Make It <span className="text-indigo">Happen.</span>
             </span>
           </a>
           <p className="text-center text-xs text-muted">
@@ -558,7 +558,7 @@ export default function LandingPage() {
           </p>
           <a
             href="#features"
-            className="text-xs font-semibold text-slate-600 hover:text-brand-600"
+            className="text-xs font-semibold text-slate-600 hover:text-indigo"
           >
             Back to top ↑
           </a>

@@ -74,7 +74,7 @@ export default function RegisterPage() {
           Already have an account?{" "}
           <Link
             to="/login"
-            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
           >
             Sign in
           </Link>
@@ -104,7 +104,7 @@ export default function RegisterPage() {
               errors.name ? "register-name-error" : undefined
             }
             {...register("name")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo focus:ring-2 focus:ring-brand-100"
           />
 
           {errors.name && (
@@ -132,7 +132,7 @@ export default function RegisterPage() {
               errors.email ? "register-email-error" : undefined
             }
             {...register("email")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo focus:ring-2 focus:ring-brand-100"
           />
 
           {errors.email && (
@@ -165,7 +165,7 @@ export default function RegisterPage() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full rounded-xl bg-brand-600 px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-xl bg-indigo px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isSubmitting ? "Creating account..." : "Create account"}
         </button>

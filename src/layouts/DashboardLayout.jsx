@@ -1,9 +1,9 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import Sidebar from "../components/dashboard/Sidebar";
 import DashboardHeader from "../components/dashboard/DashboardHeader";
+import AIOrganiser from "../components/ai-organiser/AiOrganiser";
 import { useAuth } from "../context/AuthContext";
 
 export default function DashboardLayout({ children }) {
@@ -44,26 +44,19 @@ export default function DashboardLayout({ children }) {
         <main
           id="main-content"
           tabIndex="-1"
-          className="mx-auto max-w-[1600px] p-4 outline-none sm:p-6 lg:p-8"
+          className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
         >
-          {isOverview ? (
+          {activeSection === "Overview" ? (
             children
+          ) : activeSection === "AI Organiser" ? (
+            <AIOrganiser />
           ) : (
-            <section
-              aria-live="polite"
-              className="rounded-2xl border border-slate-100 bg-white p-8"
-            >
-              <p className="text-sm font-semibold text-brand-700">
-                Make It Happen workspace
-              </p>
-
-              <h2 className="mt-3 font-heading text-2xl font-bold text-ink">
+            <section>
+              <h1 className="text-2xl font-bold text-gray-900">
                 {activeSection}
-              </h2>
-
-              <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
-                This section will have its own dedicated interactive
-                workspace. We're building each feature separately.
+              </h1>
+              <p className="mt-2 text-sm text-gray-500">
+                This workspace is coming next.
               </p>
             </section>
           )}

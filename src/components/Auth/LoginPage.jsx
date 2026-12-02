@@ -25,11 +25,11 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
   const [submitError, setSubmitError] = useState("");
-
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors,},
   } = useForm({
     resolver: zodResolver(loginSchema),
     defaultValues: {
@@ -40,7 +40,7 @@ export default function LoginPage() {
 
   function onSubmit(values) {
     setSubmitError("");
-
+    setIsSubmitting(true)
     try {
       login(values.email);
       navigate("/dashboard", { replace: true });
@@ -58,7 +58,7 @@ export default function LoginPage() {
           Don't have an account?{" "}
           <Link
             to="/register"
-            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
           >
             Create an account
           </Link>
@@ -97,7 +97,7 @@ export default function LoginPage() {
               errors.email ? "login-email-error" : undefined
             }
             {...register("email")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo focus:ring-2 focus:ring-brand-100"
           />
 
           {errors.email && (
@@ -120,7 +120,7 @@ export default function LoginPage() {
         <div className="flex justify-end">
           <Link
             to="/forgot-password"
-            className="text-sm font-semibold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+            className="text-sm font-semibold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
           >
             Forgot password?
           </Link>
@@ -129,7 +129,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full rounded-xl bg-brand-600 px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-xl bg-indigo px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isSubmitting ? "Signing in..." : "Sign in"}
         </button>

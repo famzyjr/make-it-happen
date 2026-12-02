@@ -16,7 +16,7 @@ export default function TaskCard({
   const isCompleted = task.status === "Completed";
 
   return (
-    <article className="flex flex-col gap-4 rounded-2xl border border-gray-100 bg-white p-4 transition hover:border-indigo-100 sm:flex-row sm:items-center sm:justify-between motion-reduce:transition-none">
+    <article className="flex flex-col gap-4 rounded-2xl border border-gray-100 bg-white p-4 transition hover:border-brand-600100 sm:flex-row sm:items-center sm:justify-between motion-reduce:transition-none">
       <div className="flex min-w-0 items-start gap-3">
         <button
           type="button"
@@ -27,10 +27,10 @@ export default function TaskCard({
               : `Mark ${task.title} as completed`
           }
           aria-pressed={isCompleted}
-          className={`mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
+          className={`mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600600 ${
             isCompleted
               ? " bg-brand-500 text-white"
-              : "border-gray-300 text-transparent hover:border-brand-600"
+              : "border-gray-300 text-transparent hover:border-indigo"
           }`}
         >
           {isCompleted && <Check size={14} aria-hidden="true" />}
@@ -75,7 +75,7 @@ export default function TaskCard({
           type="button"
           onClick={() => onEdit(task)}
           aria-label={`Edit ${task.title}`}
-          className="rounded-lg p-2 text-gray-500 hover:bg-indigo-50 hover:text-brand-600 focus-visible:outline-2 focus-visible:outline-brand-600"
+          className="rounded-lg p-2 text-gray-500 hover:bg-brand-60050 hover:text-indigo focus-visible:outline-2 focus-visible:outline-indigo"
         >
           <Pencil size={17} aria-hidden="true" />
         </button>

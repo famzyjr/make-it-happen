@@ -14,20 +14,20 @@ export default function AuthLayout({ children, title, description, footer }) {
       <div className="mx-auto flex max-w-7xl items-center justify-between">
         <Link
           to="/"
-          className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600"
+          className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo"
           aria-label="Make It Happen home"
         >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo text-white">
             <Command size={21} aria-hidden="true" />
           </span>
           <span className="font-heading text-lg font-extrabold">
-            Make It <span className="text-brand-600">Happen.</span>
+            Make It <span className="text-indigo">Happen.</span>
           </span>
         </Link>
 
         <Link
           to="/"
-          className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+          className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo"
         >
           <ArrowLeft size={16} aria-hidden="true" />
           Back home

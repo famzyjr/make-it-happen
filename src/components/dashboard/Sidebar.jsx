@@ -54,7 +54,7 @@ export default function Sidebar({
             onClose();
           }}
           aria-current={active ? "page" : undefined}
-          className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
+          className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo ${
             active
               ? "bg-brand-50 text-brand-700"
               : "text-slate-600 hover:bg-slate-50 hover:text-ink"
@@ -63,7 +63,7 @@ export default function Sidebar({
           <Icon
             size={19}
             aria-hidden="true"
-            className={active ? "text-brand-600" : ""}
+            className={active ? "text-indigo" : ""}
           />
 
           <span className="flex-1">{item.name}</span>
@@ -100,14 +100,14 @@ export default function Sidebar({
         <div className="mb-10 flex items-center justify-between">
           <a
             href="/dashboard"
-            className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600"
+            className="flex items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo"
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo text-white">
               <Command size={21} aria-hidden="true" />
             </span>
 
             <span className="font-heading text-lg font-extrabold text-ink">
-              Make It <span className="text-brand-600">Happen.</span>
+              Make It <span className="text-indigo">Happen.</span>
             </span>
           </a>
 
@@ -115,7 +115,7 @@ export default function Sidebar({
             type="button"
             onClick={onClose}
             aria-label="Close sidebar"
-            className="rounded-lg p-2 text-muted hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-brand-600 lg:hidden"
+            className="rounded-lg p-2 text-muted hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo lg:hidden"
           >
             <X size={20} aria-hidden="true" />
           </button>
