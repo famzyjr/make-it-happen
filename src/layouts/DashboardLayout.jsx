@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 
 import Sidebar from "../components/dashboard/Sidebar";
 import DashboardHeader from "../components/dashboard/DashboardHeader";
-import AIOrganiser from "../components/ai-organiser/AiOrganiser";
 import { useAuth } from "../context/AuthContext";
 
 export default function DashboardLayout({ children }) {
@@ -46,11 +45,7 @@ export default function DashboardLayout({ children }) {
           tabIndex="-1"
           className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
         >
-          {activeSection === "Overview" ? (
-            children
-          ) : activeSection === "AI Organiser" ? (
-            <AIOrganiser />
-          ) : (
+     
             <section>
               <h1 className="text-2xl font-bold text-gray-900">
                 {activeSection}
@@ -59,7 +54,7 @@ export default function DashboardLayout({ children }) {
                 This workspace is coming next.
               </p>
             </section>
-          )}
+          
         </main>
       </div>
     </div>

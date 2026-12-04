@@ -17,11 +17,14 @@ import {
   LogOut,
 } from "lucide-react";
 
+
+
 const navigation = [
   { name: "Planner", icon: CalendarDays },
   { name: "AI Organiser", icon: Sparkles, featured: true },
   { name: "My Tasks", icon: CheckSquare },
   { name: "Capture", icon: Inbox },
+  { name: "Calendar", icon: Calendar },
   { name: "Schedule", icon: Clock3 },
 ];
 
@@ -32,6 +35,7 @@ const workspace = [
   { name: "Progress", icon: ChartNoAxesCombined },
   { name: "Settings", icon: Settings },
 ];
+
 
 export default function Sidebar({
   activeSection,
