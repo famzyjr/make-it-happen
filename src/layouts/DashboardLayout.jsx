@@ -1,12 +1,15 @@
+
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import Sidebar from "../components/dashboard/Sidebar";
 import DashboardHeader from "../components/dashboard/DashboardHeader";
+import TaskManagement from "../components/tasks/TaskManagement";
+
 import { useAuth } from "../context/AuthContext";
 
 export default function DashboardLayout({ children }) {
-  const [activeSection, setActiveSection] = useState("Overview");
+  const [activeSection, setActiveSection] = useState("Planner");
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   const { user, logout } = useAuth();
@@ -19,9 +22,30 @@ export default function DashboardLayout({ children }) {
 
   function handleNavigation(section) {
     setActiveSection(section);
+    setIsMobileOpen(false);
   }
 
-  const isOverview = activeSection === "Overview";
+  function renderWorkspace() {
+    switch (activeSection) {
+      case "Planner":
+        return children;
+
+      case "My Tasks":
+        return <TaskManagement />;
+
+      default:
+        return (
+          <section className="rounded-2xl border border-slate-200 bg-white p-6">
+            <h1 className="text-xl font-bold text-slate-900">
+              {activeSection}
+            </h1>
+            <p className="mt-2 text-sm text-slate-500">
+              We're building this part of your workspace next.
+            </p>
+          </section>
+        );
+    }
+  }
 
   return (
     <div className="min-h-screen bg-page">
@@ -43,18 +67,9 @@ export default function DashboardLayout({ children }) {
         <main
           id="main-content"
           tabIndex="-1"
-          className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8"
+          className="min-w-0 p-4 sm:p-6 lg:p-8"
         >
-     
-            <section>
-              <h1 className="text-2xl font-bold text-gray-900">
-                {activeSection}
-              </h1>
-              <p className="mt-2 text-sm text-gray-500">
-                This workspace is coming next.
-              </p>
-            </section>
-          
+          {renderWorkspace()}
         </main>
       </div>
     </div>
