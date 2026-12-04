@@ -1,78 +1,92 @@
 
 import {
   Menu,
-  Search,
-  Bell,
+  CalendarDays,
+  CheckSquare,
+  Clock3,
+  ChartNoAxesCombined,
   Command,
 } from "lucide-react";
 
+const topNavigation = [
+  { name: "Planner", icon: CalendarDays },
+  { name: "My Tasks", icon: CheckSquare },
+  { name: "Schedule", icon: Clock3 },
+  { name: "Progress", icon: ChartNoAxesCombined },
+];
+
 export default function DashboardHeader({
   onMenuClick,
+  onNavigate,
+  activeSection = "Planner",
   user,
 }) {
   return (
-    <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-100 bg-white/90 px-4 backdrop-blur-xl sm:px-8">
-      <div className="flex items-center gap-3">
+    <header className="sticky top-0 z-30 flex min-h-[72px] items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
+      {/* Brand and mobile menu */}
+      <div className="flex shrink-0 items-center gap-3">
         <button
           type="button"
           onClick={onMenuClick}
-          aria-label="Open dashboard navigation"
+          aria-label="Open navigation menu"
           aria-controls="dashboard-sidebar"
-          className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo lg:hidden"
+          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 lg:hidden"
         >
-          <Menu size={22} aria-hidden="true" />
+          <Menu size={21} aria-hidden="true" />
         </button>
 
-        <div className="lg:hidden">
-          <Command
-            size={23}
-            className="text-indigo"
-            aria-hidden="true"
-          />
-        </div>
+        <div className="flex items-center gap-2">
+          <span className="flex size-9 items-center justify-center rounded-xl bg-indigo text-white">
+            <Command size={19} aria-hidden="true" />
+          </span>
 
-        <div className="hidden sm:block">
-          <h1 className="font-heading text-lg font-bold text-ink">
-            Your workspace
-          </h1>
-          <p className="text-xs text-muted">
-            Let's make today count.
-          </p>
+          <span className="hidden font-heading text-base font-extrabold text-ink sm:inline">
+            Make It <span className="text-indigo">Happen.</span>
+          </span>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-4">
-        <label className="relative hidden md:block">
-          <span className="sr-only">Search your workspace</span>
-          <Search
-            size={17}
-            aria-hidden="true"
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-          />
+      {/* Main navigation */}
+      <nav
+        aria-label="Main workspace navigation"
+        className="hidden items-center gap-1 md:flex"
+      >
+        {topNavigation.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeSection === item.name;
 
-          <input
-            type="search"
-            placeholder="Search anything..."
-            className="w-64 rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-indigo focus:bg-white focus:ring-2 focus:ring-brand-100"
-          />
-        </label>
+          return (
+            <button
+              key={item.name}
+              type="button"
+              onClick={() => onNavigate?.(item.name)}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 motion-reduce:transition-none ${
+                isActive
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-ink"
+              }`}
+            >
+              <Icon size={17} aria-hidden="true" />
+              {item.name}
+            </button>
+          );
+        })}
+      </nav>
 
-        <button
-          type="button"
-          aria-label="Notifications"
-          className="relative rounded-xl border border-slate-100 p-2.5 text-slate-600 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo"
-        >
-          <Bell size={19} aria-hidden="true" />
-          <span
-            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-brand-500"
-            aria-hidden="true"
-          />
-        </button>
+      {/* User profile */}
+      <div className="flex shrink-0 items-center gap-3">
+        <div className="hidden text-right sm:block">
+          <p className="max-w-32 truncate text-sm font-semibold text-ink">
+            {user?.name || "User"}
+          </p>
+          <p className="text-xs text-muted">My workspace</p>
+        </div>
 
         <div
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-700"
-          aria-label={`Signed in as ${user?.name || "User"}`}
+          className="flex size-9 items-center justify-center rounded-full bg-brand-100 font-bold text-brand-700"
           role="img"
+          aria-label={`Signed in as ${user?.name || "User"}`}
         >
           {user?.name?.charAt(0).toUpperCase() || "U"}
         </div>
