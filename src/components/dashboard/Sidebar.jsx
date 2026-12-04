@@ -110,7 +110,7 @@ export default function Sidebar({
       <aside
         id="dashboard-sidebar"
         aria-label="Main navigation"
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-100 bg-white px-4 py-5 shadow-xl transition-transform duration-300 motion-reduce:transition-none lg:w-[76px] lg:translate-x-0 lg:px-3 lg:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-100 bg-white px-4 py-5 shadow-xl transition-transform duration-300 motion-reduce:transition-none lg:w-[76px] lg:translate-x-0 lg:px-3 lg:shadow-none ${ 
           isMobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >

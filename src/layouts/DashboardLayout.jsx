@@ -58,7 +58,7 @@ export default function DashboardLayout({ children }) {
         user={user}
       />
 
-      <div className="min-h-screen lg:pl-64">
+      <div className=" min-h-screen lg:pl-[76px]">
         <DashboardHeader
           user={user}
           onMenuClick={() => setIsMobileOpen(true)}
