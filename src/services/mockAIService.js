@@ -1,137 +1,276 @@
 
-function createSteps(goal) {
-  const normalizedGoal = goal.toLowerCase();
+const DEFAULT_WORKING_HOURS = {
+  start: "09:00",
+  end: "17:00",
+};
 
-  if (
-    normalizedGoal.includes("exam") ||
-    normalizedGoal.includes("study") ||
-    normalizedGoal.includes("bch")
-  ) {
-    return [
-      {
-        title: "Gather your study materials",
-        description: "Collect lecture notes, slides and relevant textbooks.",
-        category: "Education",
-        priority: "High",
-        estimatedMinutes: "30",
-      },
-      {
-        title: "Break down the topics",
-        description: "List the topics you need to understand and revise.",
-        category: "Education",
-        priority: "High",
-        estimatedMinutes: "30",
-      },
-      {
-        title: "Study the first set of topics",
-        description: "Focus on understanding the most important concepts.",
-        category: "Education",
-        priority: "High",
-        estimatedMinutes: "60",
-      },
-      {
-        title: "Practise questions",
-        description: "Answer practice and past examination questions.",
-        category: "Education",
-        priority: "Medium",
-        estimatedMinutes: "60",
-      },
-      {
-        title: "Review difficult areas",
-        description: "Revisit topics you found challenging.",
-        category: "Education",
-        priority: "Medium",
-        estimatedMinutes: "30",
-      },
-    ];
+function getDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function timeToMinutes(time) {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function minutesToTime(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+
+  return `${String(hours).padStart(2, "0")}:${String(
+    remainingMinutes
+  ).padStart(2, "0")}`;
+}
+
+function addDays(date, days) {
+  const result = new Date(date);
+  result.setDate(result.getDate() + days);
+  return result;
+}
+
+function overlaps(startA, endA, startB, endB) {
+  return startA < endB && endA > startB;
+}
+
+function createActivities(prompt, tasks) {
+  const normalizedPrompt = prompt.toLowerCase();
+
+  // Reuse existing unfinished tasks when the request matches them.
+  const matchingTasks = tasks.filter((task) => {
+    if (task.status === "Completed") return false;
+
+    const title = (task.title || "").toLowerCase();
+    const description = (task.description || "").toLowerCase();
+
+    const words = normalizedPrompt
+      .split(/\s+/)
+      .filter((word) => word.length > 3);
+
+    return words.some(
+      (word) => title.includes(word) || description.includes(word)
+    );
+  });
+
+  if (matchingTasks.length > 0) {
+    return matchingTasks.slice(0, 4).map((task) => ({
+      existingTask: task,
+      title: task.title,
+      description: task.description || "Work on this task.",
+      durationMinutes: 60,
+      priority: task.priority || "Medium",
+    }));
   }
 
+  // Create a simple proposed breakdown from the user's goal.
+  let activities;
+
   if (
-    normalizedGoal.includes("project") ||
-    normalizedGoal.includes("website") ||
-    normalizedGoal.includes("app")
+    normalizedPrompt.includes("study") ||
+    normalizedPrompt.includes("exam") ||
+    normalizedPrompt.includes("bch") ||
+    normalizedPrompt.includes("course")
   ) {
-    return [
+    activities = [
       {
-        title: "Define the project requirements",
-        description: "Write down the main objectives and expected outcome.",
-        category: "Project",
+        title: "Review learning materials",
+        description: "Read through your notes and learning materials.",
+        durationMinutes: 60,
         priority: "High",
-        estimatedMinutes: "30",
       },
       {
-        title: "Break the project into smaller tasks",
-        description: "Identify the individual features and deliverables.",
-        category: "Project",
+        title: "Focused study session",
+        description: "Study the most important topics without distractions.",
+        durationMinutes: 90,
         priority: "High",
-        estimatedMinutes: "30",
       },
       {
-        title: "Prepare the project resources",
-        description: "Gather the tools, references and materials required.",
-        category: "Project",
+        title: "Practice and self-test",
+        description: "Answer practice questions and review difficult areas.",
+        durationMinutes: 60,
         priority: "Medium",
-        estimatedMinutes: "30",
       },
       {
-        title: "Work on the first milestone",
-        description: "Start implementing the most important part.",
-        category: "Project",
+        title: "Review what you learned",
+        description: "Summarise key points and identify gaps.",
+        durationMinutes: 45,
+        priority: "Medium",
+      },
+    ];
+  } else if (
+    normalizedPrompt.includes("project") ||
+    normalizedPrompt.includes("website") ||
+    normalizedPrompt.includes("app") ||
+    normalizedPrompt.includes("build")
+  ) {
+    activities = [
+      {
+        title: "Break down project requirements",
+        description: "Identify the work required and define the next steps.",
+        durationMinutes: 45,
         priority: "High",
-        estimatedMinutes: "120",
+      },
+      {
+        title: "Focused project work",
+        description: "Work on the most important project deliverable.",
+        durationMinutes: 90,
+        priority: "High",
+      },
+      {
+        title: "Review project progress",
+        description: "Check completed work and identify outstanding issues.",
+        durationMinutes: 60,
+        priority: "Medium",
+      },
+    ];
+  } else {
+    activities = [
+      {
+        title: "Plan your next steps",
+        description: `Break down your goal: ${prompt}`,
+        durationMinutes: 45,
+        priority: "High",
+      },
+      {
+        title: "Focused work session",
+        description: "Make meaningful progress on your goal.",
+        durationMinutes: 90,
+        priority: "High",
       },
       {
         title: "Review your progress",
-        description: "Check what is complete and identify what remains.",
-        category: "Project",
+        description: "Review what you accomplished and plan the next action.",
+        durationMinutes: 45,
         priority: "Medium",
-        estimatedMinutes: "30",
       },
     ];
   }
 
-  return [
-    {
-      title: "Clarify the desired outcome",
-      description: "Write down what success looks like for this goal.",
-      category: "Personal",
-      priority: "High",
-      estimatedMinutes: "15",
-    },
-    {
-      title: "Gather what you need",
-      description: "Identify the resources, information and tools required.",
-      category: "Personal",
-      priority: "Medium",
-      estimatedMinutes: "30",
-    },
-    {
-      title: "Complete the first action",
-      description: "Start with the easiest useful step.",
-      category: "Personal",
-      priority: "High",
-      estimatedMinutes: "30",
-    },
-    {
-      title: "Review your progress",
-      description: "Check what you have achieved and what comes next.",
-      category: "Personal",
-      priority: "Medium",
-      estimatedMinutes: "15",
-    },
-  ];
+  return activities.map((activity) => ({
+    ...activity,
+    existingTask: null,
+  }));
 }
 
-export function generatePlan(goal) {
-  const steps = createSteps(goal);
+function findAvailableSlot({
+  date,
+  durationMinutes,
+  scheduleBlocks,
+  workingHours,
+}) {
+  const dateKey = getDateKey(date);
+  const workingStart = timeToMinutes(workingHours.start);
+  const workingEnd = timeToMinutes(workingHours.end);
+
+  const dayBlocks = scheduleBlocks
+    .filter((block) => block.date === dateKey)
+    .map((block) => ({
+      start: timeToMinutes(block.startTime),
+      end: timeToMinutes(block.endTime),
+    }))
+    .sort((a, b) => a.start - b.start);
+
+  // Start at 09:00 and use 15-minute intervals.
+  for (
+    let start = workingStart;
+    start + durationMinutes <= workingEnd;
+    start += 15
+  ) {
+    const end = start + durationMinutes;
+
+    const hasConflict = dayBlocks.some((block) =>
+      overlaps(start, end, block.start, block.end)
+    );
+
+    if (!hasConflict) {
+      return {
+        startTime: minutesToTime(start),
+        endTime: minutesToTime(end),
+      };
+    }
+  }
+
+  return null;
+}
+
+export function generateScheduleProposal({
+  prompt,
+  tasks = [],
+  scheduleBlocks = [],
+  startDate = new Date(),
+  workingHours = DEFAULT_WORKING_HOURS,
+}) {
+  if (!prompt || !prompt.trim()) {
+    throw new Error("Please describe what you want to organise.");
+  }
+
+  const activities = createActivities(prompt.trim(), tasks);
+  const proposal = [];
+  const unavailableActivities = [];
+
+  // Work across the next seven days.
+  for (const activity of activities) {
+    let assignedSlot = null;
+    let assignedDate = null;
+
+    for (let day = 0; day < 7; day += 1) {
+      const candidateDate = addDays(startDate, day);
+
+      // Skip Sunday.
+      if (candidateDate.getDay() === 0) continue;
+
+      const slot = findAvailableSlot({
+        date: candidateDate,
+        durationMinutes: activity.durationMinutes,
+        scheduleBlocks: [
+          ...scheduleBlocks,
+          ...proposal.map((item) => item.block),
+        ],
+        workingHours,
+      });
+
+      if (slot) {
+        assignedSlot = slot;
+        assignedDate = candidateDate;
+        break;
+      }
+    }
+
+    if (!assignedSlot) {
+      unavailableActivities.push(activity);
+      continue;
+    }
+
+    proposal.push({
+      id: crypto.randomUUID(),
+      task: activity.existingTask
+        ? null
+        : {
+            title: activity.title,
+            description: activity.description,
+            priority: activity.priority,
+            estimatedDuration: activity.durationMinutes,
+          },
+      existingTask: activity.existingTask,
+      block: {
+        title: activity.title,
+        date: getDateKey(assignedDate),
+        startTime: assignedSlot.startTime,
+        endTime: assignedSlot.endTime,
+        durationMinutes: activity.durationMinutes,
+        priority: activity.priority,
+        status: "Scheduled",
+      },
+      selected: true,
+    });
+  }
 
   return {
-    goal,
-    summary: `Here is a suggested action plan to help you accomplish: ${goal}`,
-    steps: steps.map((step, index) => ({
-      ...step,
-      id: `generated-${index + 1}`,
-      selected: true,
-    })),
+    proposal,
+    unavailableActivities,
+    generatedAt: new Date().toISOString(),
   };
 }
