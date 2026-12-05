@@ -1,12 +1,6 @@
+import { useEffect, useState } from "react";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
-
-const ScheduleContext = createContext(null);
+import { ScheduleContext } from "./ScheduleContext";
 
 const STORAGE_KEY = "make-it-happen-schedule";
 
@@ -101,16 +95,4 @@ export function ScheduleProvider({ children }) {
       {children}
     </ScheduleContext.Provider>
   );
-}
-
-export function useSchedule() {
-  const context = useContext(ScheduleContext);
-
-  if (!context) {
-    throw new Error(
-      "useSchedule must be used inside ScheduleProvider"
-    );
-  }
-
-  return context;
 }

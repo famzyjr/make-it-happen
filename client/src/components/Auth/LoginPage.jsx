@@ -25,11 +25,10 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
   const [submitError, setSubmitError] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false)
   const {
     register,
     handleSubmit,
-    formState: { errors,},
+    formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(loginSchema),
     defaultValues: {
@@ -38,14 +37,19 @@ export default function LoginPage() {
     },
   });
 
-  function onSubmit(values) {
+  async function onSubmit(values) {
     setSubmitError("");
-    setIsSubmitting(true)
+
     try {
-      login(values.email);
+      await login({
+        email: values.email,
+        password: values.password,
+      });
       navigate("/dashboard", { replace: true });
-    } catch {
-      setSubmitError("Something went wrong. Please try again.");
+    } catch (error) {
+      setSubmitError(
+        error.message || "Something went wrong. Please try again."
+      );
     }
   }
 

@@ -1,7 +1,6 @@
+import { useEffect, useState } from "react";
 
-import { createContext, useContext, useEffect, useState } from "react";
-
-const TaskContext = createContext(null);
+import { TaskContext } from "./TaskContext";
 
 const initialTasks = [
   {
@@ -99,14 +98,4 @@ export function TaskProvider({ children }) {
       {children}
     </TaskContext.Provider>
   );
-}
-
-export function useTasks() {
-  const context = useContext(TaskContext);
-
-  if (!context) {
-    throw new Error("useTasks must be used inside TaskProvider");
-  }
-
-  return context;
 }

@@ -57,8 +57,8 @@ export default function ForgotPasswordPage() {
             Request received
           </h2>
           <p className="mt-2 text-sm leading-6 text-muted">
-            This is a frontend demonstration. Password reset emails
-            will be available when the backend is connected.
+            Password reset emails aren't available yet. Please
+            create a new account or contact the administrator.
           </p>
         </div>
       ) : (
