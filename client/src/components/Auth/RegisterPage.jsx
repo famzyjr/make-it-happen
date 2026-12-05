@@ -1,4 +1,5 @@
 
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -41,6 +42,7 @@ const registerSchema = z
 export default function RegisterPage() {
   const navigate = useNavigate();
   const { register: createAccount } = useAuth();
+  const [submitError, setSubmitError] = useState("");
 
   const {
     register,
@@ -56,13 +58,22 @@ export default function RegisterPage() {
     },
   });
 
-  function onSubmit(values) {
-    createAccount({
-      name: values.name,
-      email: values.email,
-    });
+  async function onSubmit(values) {
+    setSubmitError("");
 
-    navigate("/dashboard", { replace: true });
+    try {
+      await createAccount({
+        name: values.name,
+        email: values.email,
+        password: values.password,
+      });
+
+      navigate("/dashboard", { replace: true });
+    } catch (error) {
+      setSubmitError(
+        error.message || "Something went wrong. Please try again."
+      );
+    }
   }
 
   return (
@@ -86,6 +97,15 @@ export default function RegisterPage() {
         noValidate
         className="space-y-5"
       >
+        {submitError && (
+          <p
+            role="alert"
+            className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
+          >
+            {submitError}
+          </p>
+        )}
+
         <div>
           <label
             htmlFor="register-name"
