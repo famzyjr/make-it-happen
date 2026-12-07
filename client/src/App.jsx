@@ -16,7 +16,7 @@ import ProtectedRoute from "./routes/ProtectedRoute";
 
 function App() {
   return (
-    <BrowserRouter>
+  
       <Routes>
         {/* Public pages */}
         <Route path="/" element={<LandingPage />} />
@@ -38,7 +38,7 @@ function App() {
         {/* Unknown routes */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </BrowserRouter>
+    
   );
 }
 
