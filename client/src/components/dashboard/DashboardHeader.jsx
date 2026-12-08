@@ -1,23 +1,15 @@
 
 import {
   Menu,
-  CalendarDays,
-  CheckSquare,
-  Clock3,
-  ChartNoAxesCombined,
+ 
   Command,
 } from "lucide-react";
 
-const topNavigation = [
-  { name: "Planner", icon: CalendarDays },
-  { name: "My Tasks", icon: CheckSquare },
-  { name: "Schedule", icon: Clock3 },
-  { name: "Progress", icon: ChartNoAxesCombined },
-];
+
 
 export default function DashboardHeader({
   onMenuClick,
-  onNavigate,
+  
   activeSection = "Planner",
   user,
 }) {
@@ -47,32 +39,7 @@ export default function DashboardHeader({
       </div>
 
       {/* Main navigation */}
-      <nav
-        aria-label="Main workspace navigation"
-        className="hidden items-center gap-1 md:flex"
-      >
-        {topNavigation.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeSection === item.name;
-
-          return (
-            <button
-              key={item.name}
-              type="button"
-              onClick={() => onNavigate?.(item.name)}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 motion-reduce:transition-none ${
-                isActive
-                  ? "bg-brand-50 text-brand-700"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-ink"
-              }`}
-            >
-              <Icon size={17} aria-hidden="true" />
-              {item.name}
-            </button>
-          );
-        })}
-      </nav>
+    
 
       {/* User profile */}
       <div className="flex shrink-0 items-center gap-3">

@@ -304,7 +304,7 @@ export default function AIOrganiser({ onEventAdded }) {
   }
 
   return (
-    <aside className="flex min-h-[560px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-0 bg-white shadow-none">
 
       {/* AI HEADER */}
       <div className="flex items-center gap-3 border-b border-slate-100 bg-emerald-50/50 p-5">

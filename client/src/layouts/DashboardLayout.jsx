@@ -2,13 +2,14 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import Sidebar from "../components/dashboard/Sidebar";
+
 import DashboardHeader from "../components/dashboard/DashboardHeader";
 import TaskManagement from "../components/tasks/TaskManagement";
 import CapturePage from "../pages/CapturePage";
 import { useAuth } from "../context/AuthContext";
 
-export default function DashboardLayout({ children }) {
+export default function DashboardLayout({ children}) {
+  
   const [activeSection, setActiveSection] = useState("Planner");
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
@@ -51,28 +52,20 @@ export default function DashboardLayout({ children }) {
 
   return (
     <div className="min-h-screen bg-page">
-      <Sidebar
-        activeSection={activeSection}
-        onNavigate={handleNavigation}
-        isMobileOpen={isMobileOpen}
-        onClose={() => setIsMobileOpen(false)}
-        onLogout={handleLogout}
-        user={user}
-      />
-
-      <div className=" min-h-screen lg:pl-[76px]">
+      
+      <div className=" min-h-screen bg-page">
         <DashboardHeader
           user={user}
           onMenuClick={() => setIsMobileOpen(true)}
         />
 
-        <main
-          id="main-content"
-          tabIndex="-1"
-          className="min-w-0 p-4 sm:p-6 lg:p-8"
-        >
-          {renderWorkspace()}
-        </main>
+      <main
+  id="main-content"
+  tabIndex="-1"
+  className="h-[calc(100dvh-64px)] min-h-0 min-w-0 p-2 sm:p-3 lg:p-4"
+>
+  {renderWorkspace()}
+</main>
       </div>
     </div>
   );
