@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/dashboard/Sidebar";
 import DashboardHeader from "../components/dashboard/DashboardHeader";
 import TaskManagement from "../components/tasks/TaskManagement";
-
+import CapturePage from "../pages/CapturePage";
 import { useAuth } from "../context/AuthContext";
 
 export default function DashboardLayout({ children }) {
@@ -32,6 +32,8 @@ export default function DashboardLayout({ children }) {
 
       case "My Tasks":
         return <TaskManagement />;
+        case "Capture":
+          return <CapturePage />;
 
       default:
         return (
