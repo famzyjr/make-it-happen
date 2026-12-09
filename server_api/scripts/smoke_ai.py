@@ -65,9 +65,16 @@ def semantic_failures(name, result, tomorrow):
         item = drafts[0]
         require(matches(item, r"\breport\b") and matches(item, submit), "Report-sending responsibility was lost.")
         require(item.due_date is None, "Ambiguous wording produced an invented deadline.")
-        warnings = " ".join(item.warnings).lower()
-        require(bool(re.search(r"deadline|date|time|soon", warnings)) and
-                bool(re.search(r"ambig|unclear|unspecif|vague|not (specific|specified|clear)|sometime soon|no specific|unknown", warnings)),
+        # Require temporal context and uncertainty in the same warning, so an
+        # unrelated uncertainty warning cannot borrow context from another entry.
+        temporal = r"\b(deadline|date|time|timeframe|timing|soon)\b"
+        uncertainty = (
+            r"\b(ambiguous|ambiguity|uncertain|uncertainty|unclear|unspecified|vague|unknown|"
+            r"not (specific|specified|clear|precise)|no specific|"
+            r"cannot (be )?(determined|inferred|resolved))\b"
+        )
+        require(any(re.search(temporal, warning.lower()) and
+                    re.search(uncertainty, warning.lower()) for warning in item.warnings),
                 "Missing warning explaining deadline ambiguity.")
     return failures
 

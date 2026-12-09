@@ -1,5 +1,7 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -113,3 +115,58 @@ def test_smaller_budget_is_respected():
     assert report["generation_attempts"] == 2
     assert report["remaining_generation_budget"] == 0
     assert all(s["status"] == "skipped" for s in report["scenarios"][2:])
+
+
+@pytest.mark.parametrize("warning", [
+    "Deadline is uncertain or missing.",
+    "There is uncertainty about the due date.",
+    "The deadline is ambiguous.",
+    "The due date is unclear.",
+    "The deadline is unspecified.",
+    "The timeframe is vague.",
+    "No specific deadline was provided.",
+    "The due date is not precise.",
+    "The deadline cannot be determined from the source.",
+    "The date cannot be inferred from 'sometime soon'.",
+])
+def test_reasonable_deadline_uncertainty_warnings(warning):
+    response = result(draft("Send the report", warnings=[warning]))
+    assert semantic_failures("ambiguous", response, TOMORROW) == []
+
+
+@pytest.mark.parametrize("warnings", [
+    [],
+    ["Have a nice day."],
+    ["The report contents are uncertain."],
+    ["The sender is unknown."],
+    ["Deadline is tomorrow."],
+    ["Deadline is tomorrow.", "The report contents are uncertain."],
+])
+def test_missing_or_unrelated_ambiguity_warnings_fail(warnings):
+    response = result(draft("Send the report", warnings=warnings))
+    assert "Missing warning explaining deadline ambiguity." in semantic_failures(
+        "ambiguous", response, TOMORROW
+    )
+
+
+@pytest.mark.parametrize("response", [
+    result(draft("Send the report", TOMORROW, warnings=["Deadline is uncertain or missing."])),
+    result(draft("Buy groceries", warnings=["Deadline is uncertain or missing."])),
+])
+def test_valid_uncertainty_warning_does_not_hide_incorrect_task_or_date(response):
+    assert semantic_failures("ambiguous", response, TOMORROW)
+
+
+def test_offline_replay_of_five_actual_live_responses():
+    # Recorded responses from the previous authorized five-call run; no generation.
+    recording = json.loads((Path(__file__).parent / "fixtures/live_smoke_2026_12_09.json").read_text())
+    local_date = date.fromisoformat(recording["reference_date"])
+    assert str(local_date) == "2026-12-09"
+    assert recording["timezone"] == "Africa/Lagos"
+    tomorrow = (local_date + timedelta(days=1)).isoformat()
+    assert tomorrow == recording["expected_tomorrow"] == "2026-12-10"
+    for (name, text, _), observed in zip(SCENARIOS, recording["scenarios"], strict=True):
+        assert observed["scenario"] == name
+        assert observed["input"] == text
+        response = ExtractionResponse.model_validate(observed["response"])
+        assert semantic_failures(name, response, tomorrow) == []
