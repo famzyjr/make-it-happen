@@ -240,3 +240,68 @@ database and use a persistent volume if you keep SQLite.
   `uvicorn app.main:app --reload --port 8001`.
 - **Forgot password is not implemented** — only register, login, session
   validation, and logout are currently supported.
+
+## Task and subtask schema (BE-02)
+
+Startup adds `tasks`, `subtasks`, and their indexes using `CREATE ... IF NOT
+EXISTS`. Existing users, sessions, connection settings and transaction helpers
+are unchanged. No existing tables are rebuilt. An incompatible pre-existing task
+schema is not migrated by this initializer.
+
+The database enforces required ownership, task/subtask primary keys, approved
+category/priority/status enums, title lengths of 2–100 (with no surrounding ASCII
+spaces), descriptions up to 500 characters, and nullable integer estimates of
+1–1440 minutes. SQLite integer affinity may convert numeric strings or integral
+floats to integers; strict request types belong in Pydantic validation.
+`tasks(user_id, created_at, id)` supports owner-scoped listing. The unique index
+on `subtasks(task_id, position)` supports ordered retrieval and prevents duplicate
+sibling positions. Positions can have gaps. Task deletion cascades to subtasks;
+user deletion with owned tasks is blocked by the default foreign-key action.
+Account deletion policy is outside this issue.
+
+For #5 and #6, generate UUID text IDs on the server (e.g. `str(uuid4())`), trim
+all whitespace from titles, validate calendar dates as `YYYY-MM-DD`, and supply
+UTC `created_at`/`updated_at` instants using the existing security time helpers.
+The database requires timestamps but does not validate their format or UUID
+syntax. Nullable `completed_at` stores explicit completion state. No triggers
+set timestamps, complete parents, sum estimates or enforce the eight-step limit.
+Those lifecycle rules and strict input validation belong to the API layer.
+
+Use one `db_session()`/`get_db()` transaction for each parent-and-steps operation;
+do not commit inside it. Concurrent capacity checks and appends in #6 must hold
+a write transaction before reading the count (for example `BEGIN IMMEDIATE`),
+then validate the eight-step limit and append after the maximum position. Scope
+all task reads/writes by the authenticated user, and child operations by both
+owner and parent. An FK establishes ownership but does not authorize queries.
+For lists, use explicit `ORDER BY created_at DESC, id` and child `ORDER BY
+position`. #7 should reuse these ownership and ordering rules, validate the IANA
+timezone and compute ranking in the application. Register `/tasks/do-next`
+before the dynamic task-ID route.
+
+### Backend tests
+
+```bash
+cd server_api
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+`requirements-dev.txt` includes the existing runtime pins plus Pytest and HTTPX.
+`tests/conftest.py` supplies deterministic `test_settings`, a fresh `test_app`,
+`database_path` (uninitialized),
+`initialized_database`, `db`, and `user_id` fixtures. All databases use Pytest's
+temporary directories. `test_settings` overrides all current settings with
+explicit test values and restores them after each test. `test_app` executes the
+production application module after those settings are applied, so routes use
+`/api` regardless of local environment settings, without replacing the cached
+production app. HTTP tests should request `test_app` instead of importing
+`app.main.app` at collection time;
+`db` provides a transaction. For HTTP tests seed through a completed
+`db_session()` before making requests so other connections see committed data.
+The upgrade test uses a frozen auth-only schema and synthetic credentials.
+
+Coordinate `app/database.py`, these fixtures, `pytest.ini`, and the development
+requirements with BE-01 (#3) before merge. Configuration, authentication,
+startup code and runtime requirements have not been changed by BE-02.
