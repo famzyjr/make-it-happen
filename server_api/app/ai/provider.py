@@ -28,6 +28,7 @@ class GeminiProvider:
         self.settings = settings
         self.generation_attempts = 0
         self.last_usage = None
+        self.last_upstream_status = None
 
     async def generate_json(
         self, *, system_instruction: str, content: str, schema: dict[str, Any]
@@ -82,6 +83,8 @@ class GeminiProvider:
                 if process.returncode != 0:
                     raise AIError("ai_unavailable")
                 if "code" in message:
+                    status = message.get("upstream_status")
+                    self.last_upstream_status = status if type(status) is int and 100 <= status <= 599 else None
                     raise AIError(message["code"] if message["code"] in ERRORS else "ai_unavailable")
                 raw = message.get("result")
                 if not isinstance(raw, str) or len(raw) > 32768:

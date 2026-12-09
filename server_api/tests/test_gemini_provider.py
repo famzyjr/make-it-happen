@@ -115,9 +115,12 @@ def test_sdk_config_and_client_cleanup():
 ])
 def test_sdk_errors_are_translated_and_not_logged(exception, code, caplog):
     sdk = FakeSDK(error=exception)
+    adapter = provider(sdk)
     with caplog.at_level(logging.DEBUG), pytest.raises(AIError) as caught:
-        asyncio.run(generate(provider(sdk)))
+        asyncio.run(generate(adapter))
     assert caught.value.code == code
+    if isinstance(exception, errors.APIError):
+        assert adapter.upstream_status == exception.code
     assert sdk.sync_closed and sdk.async_closed
     assert len(sdk.calls) == 1
     assert "SYNTHETIC_API_SECRET" not in caplog.text + str(caught.value)

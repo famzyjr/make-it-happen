@@ -98,7 +98,8 @@ async def verify(service, reference, model, total_budget=6):
             item.update(status="failed" if failures else "passed", failures=failures,
                         response=result.model_dump(), token_usage=service.provider.last_usage)
         except AIError as exc:
-            item.update(status="failed", code=exc.code, response=None)
+            item.update(status="failed", code=exc.code, response=None,
+                        upstream_status=getattr(service.provider, "last_upstream_status", None))
             if exc.code in FATAL_CODES:
                 stopped = exc.code
         item["latency_seconds"] = round(monotonic() - started, 4)

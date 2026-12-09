@@ -16,6 +16,7 @@ class SDKWorker:
     def __init__(self, settings, client_factory=genai.Client, on_attempt=lambda: None):
         self.on_attempt = on_attempt
         self.usage = None
+        self.upstream_status = None
         self.settings = settings
         self.client_factory = client_factory
 
@@ -83,6 +84,7 @@ class SDKWorker:
         except (ValidationError, json.JSONDecodeError):
             raise AIError("ai_invalid_output") from None
         except errors.APIError as exc:
+            self.upstream_status = exc.code
             if exc.code in (408, 504):
                 code = "ai_timeout"
             elif exc.code == 429:
@@ -105,6 +107,7 @@ def main() -> None:
     def emit(value):
         print(json.dumps(value), flush=True)
 
+    worker = None
     try:
         data = json.loads(sys.stdin.buffer.read(262145))
         config = SimpleNamespace(**data.pop("settings"))
@@ -113,7 +116,7 @@ def main() -> None:
         result = asyncio.run(worker.generate_json(**data))
         emit({"result": result, "usage": worker.usage})
     except AIError as exc:
-        emit({"code": exc.code})
+        emit({"code": exc.code, "upstream_status": worker.upstream_status if worker else None})
     except Exception:
         emit({"code": "ai_unavailable"})
 

@@ -13,7 +13,6 @@ from app.ai.extraction import ExtractionService
 from app.ai.limits import UsageLimiter
 from app.ai.schemas import ExtractRequest
 from app.config import settings
-from app.main import app
 from app.routers.captures import get_extraction_service, get_usage_limiter
 
 ENDPOINT = "/api/captures/extract"
@@ -146,7 +145,7 @@ def test_safe_application_errors(api, auth, fake_provider, code, status):
 
 
 def test_missing_configuration_and_non_ai_routes(api, auth):
-    del app.dependency_overrides[get_extraction_service]
+    del api.app.dependency_overrides[get_extraction_service]
     response = api.post(ENDPOINT, json=REQUEST, headers=auth)
     assert response.status_code == 503
     assert response.json()["code"] == "ai_not_configured"
@@ -156,7 +155,7 @@ def test_missing_configuration_and_non_ai_routes(api, auth):
 
 def test_per_user_limit_and_failure_accounting(api, auth, fake_provider):
     limiter = UsageLimiter(1, 60, 10)
-    app.dependency_overrides[get_usage_limiter] = lambda: limiter
+    api.app.dependency_overrides[get_usage_limiter] = lambda: limiter
     fake_provider.error = AIError("ai_unavailable")
     assert api.post(ENDPOINT, json=REQUEST, headers=auth).status_code == 503
     response = api.post(ENDPOINT, json=REQUEST, headers=auth)
@@ -169,7 +168,7 @@ def test_per_user_limit_and_failure_accounting(api, auth, fake_provider):
 
 def test_concurrent_http_requests_cannot_bypass_limit(api, auth, fake_provider):
     limiter = UsageLimiter(2, 60, 10)
-    app.dependency_overrides[get_usage_limiter] = lambda: limiter
+    api.app.dependency_overrides[get_usage_limiter] = lambda: limiter
     with ThreadPoolExecutor(max_workers=8) as pool:
         statuses = list(pool.map(
             lambda _: api.post(ENDPOINT, json=REQUEST, headers=auth).status_code, range(12)
@@ -190,9 +189,13 @@ def test_expiring_bounded_rate_state():
     assert list(limiter._users) == [2]
 
 
-def test_no_database_writes_or_open_transaction_during_extraction(api, auth, fake_provider, monkeypatch):
+def test_no_database_writes_or_open_transaction_during_extraction(api, auth, fake_provider, monkeypatch, existing_tasks):
     with database.db_session() as db:
         before = list(db.iterdump())
+    assert existing_tasks
+    with database.db_session() as db:
+        assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM subtasks").fetchone()[0] == 2
     real_connect = database.connect
     active_connections = []
     denied_writes = []

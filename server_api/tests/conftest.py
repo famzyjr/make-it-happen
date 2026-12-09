@@ -1,10 +1,12 @@
-"""Isolated AI-01 harness; no local .env, live keys, network or real database."""
+"""Shared schema/AI fixtures: disposable DBs, isolated settings and no live network."""
 
 import json
 import os
 import socket
 from datetime import datetime, timezone
 from unittest.mock import patch
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,8 +17,7 @@ with patch.dict(os.environ, {}, clear=True), patch(
     "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
 ):
     from app import database
-    from app.config import settings
-    from app.main import app
+    from app.config import Settings, settings
 
 from app.ai.extraction import ExtractionService
 from app.ai.limits import UsageLimiter
@@ -54,9 +55,8 @@ def fake_provider():
 
 
 @pytest.fixture
-def api(tmp_path, monkeypatch, fake_provider):
-    monkeypatch.setattr(settings, "database_path", str(tmp_path / "isolated.sqlite3"))
-    database.init_db()
+def api(test_app, initialized_database, fake_provider):
+    app = test_app
     with database.db_session() as db:
         for user_id in (1, 2):
             db.execute(
@@ -91,3 +91,87 @@ def api(tmp_path, monkeypatch, fake_provider):
 @pytest.fixture
 def auth():
     return {"Authorization": "Bearer synthetic-token-1"}
+
+
+@pytest.fixture
+def test_settings(tmp_path, monkeypatch):
+    """Override every setting for this test, restoring shared settings afterward."""
+    with patch.dict(os.environ, {}, clear=True):
+        isolated = Settings(
+            _env_file=None,
+            app_name="server_api",
+            environment="test",
+            api_prefix="/api",
+            cors_origins="http://localhost:5173",
+            database_path=str(tmp_path / "test.sqlite3"),
+            session_expire_days=7,
+        )
+    # Explicit values take precedence over environment variables and dotenv files.
+    # Patch the shared object so existing database/auth imports see these values.
+    for name, value in isolated.model_dump().items():
+        monkeypatch.setattr(database.settings, name, value)
+    return database.settings
+
+
+@pytest.fixture
+def database_path(test_settings):
+    """Return an uninitialized temporary database path."""
+    return test_settings.database_file
+
+
+@pytest.fixture
+def test_app(test_settings):
+    """Execute production startup/router registration after settings are isolated."""
+    # A fresh module avoids reloading or caching app.main with test configuration,
+    # which could otherwise change the app seen by unrelated tests.
+    spec = spec_from_file_location(
+        "app._test_main", Path(database.__file__).with_name("main.py")
+    )
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.app
+
+
+@pytest.fixture
+def initialized_database(database_path):
+    database.init_db()
+    return database_path
+
+
+@pytest.fixture
+def db(initialized_database):
+    with database.db_session() as connection:
+        yield connection
+
+
+@pytest.fixture
+def user_id(db):
+    return db.execute(
+        "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+        ("Schema Tester", "schema@example.test", "synthetic", "2026-12-08T09:00:00+00:00"),
+    ).lastrowid
+
+
+@pytest.fixture
+def existing_tasks(api):
+    """Seed committed production task records; preserve pending/completed states."""
+    from uuid import uuid4
+    ids = [str(uuid4()) for _ in range(4)]
+    created = "2026-12-01T09:00:00+00:00"
+    updated = "2026-12-02T10:00:00+00:00"
+    with database.db_session() as db:
+        for index, (owner, status, completed) in enumerate([
+            (1, "in_progress", None), (2, "completed", updated)
+        ]):
+            db.execute(
+                """INSERT INTO tasks
+                (id,user_id,title,description,status,due_date,created_at,updated_at,completed_at)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
+                (ids[index], owner, "Existing synthetic task", "Keep this description",
+                 status, "2026-12-10", created, updated, completed),
+            )
+            db.execute(
+                "INSERT INTO subtasks (id,task_id,title,position,completed_at) VALUES (?,?,?,?,?)",
+                (ids[index+2], ids[index], "Existing synthetic step", 0, updated if index == 0 else None),
+            )
+    return ids
