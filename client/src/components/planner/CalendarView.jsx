@@ -72,6 +72,32 @@ function getBlockPosition(block) {
   };
 }
 
+// Return different styles depending on the event type.
+function getBlockStyles(block) {
+  switch (block.type) {
+    case "task":
+      return {
+        card: "border-emerald-200 bg-emerald-50",
+        title: "text-emerald-950",
+        time: "text-emerald-700",
+      };
+
+    case "meeting":
+      return {
+        card: "border-blue-200 bg-blue-50",
+        title: "text-blue-950",
+        time: "text-blue-700",
+      };
+
+    default:
+      return {
+        card: "border-violet-200 bg-violet-50",
+        title: "text-violet-950",
+        time: "text-violet-700",
+      };
+  }
+}
+
 export default function CalendarView({
   currentDate,
   setCurrentDate,
@@ -267,21 +293,25 @@ export default function CalendarView({
 
                     {/* SCHEDULED ACTIVITIES */}
                     <div className="space-y-1">
-                      {blocks.slice(0, 3).map((block) => (
-                        <div
-                          key={block.id}
-                          title={`${block.title} (${block.startTime} – ${block.endTime})`}
-                          className="overflow-hidden rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-1"
-                        >
-                          <p className="truncate text-[10px] font-semibold text-emerald-950">
-                            {block.title}
-                          </p>
+                      {blocks.slice(0, 3).map((block) => {
+                        const styles = getBlockStyles(block);
 
-                          <p className="truncate text-[9px] text-emerald-700">
-                            {block.startTime} – {block.endTime}
-                          </p>
-                        </div>
-                      ))}
+                        return (
+                          <div
+                            key={block.id}
+                            title={`${block.title} (${block.startTime} – ${block.endTime})`}
+                            className={`overflow-hidden rounded-md border px-1.5 py-1 ${styles.card}`}
+                          >
+                            <p className={`truncate text-[10px] font-semibold ${styles.title}`}>
+                              {block.title}
+                            </p>
+
+                            <p className={`truncate text-[9px] ${styles.time}`}>
+                              {block.startTime} – {block.endTime}
+                            </p>
+                          </div>
+                        );
+                      })}
 
                       {blocks.length > 3 && (
                         <p className="px-1 text-[10px] font-medium text-slate-500">
@@ -361,26 +391,48 @@ export default function CalendarView({
                   />
                 ))}
 
-                {getBlocksForDate(date).map((block) => (
-                  <article
-                    key={block.id}
-                    className="absolute left-1 right-1 overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50 p-2 shadow-sm"
-                    style={getBlockPosition(block)}
-                  >
-                    <p className="truncate text-xs font-semibold text-emerald-950">
-                      {block.title}
-                    </p>
+                {getBlocksForDate(date).map((block) => {
+                  const styles = getBlockStyles(block);
 
-                    <p className="mt-1 whitespace-nowrap text-[10px] font-medium text-emerald-700">
-                      {block.startTime} – {block.endTime}
-                    </p>
-                  </article>
-                ))}
+                  return (
+                    <article
+                      key={block.id}
+                      className={`absolute left-1 right-1 overflow-hidden rounded-lg border p-2 shadow-sm ${styles.card}`}
+                      style={getBlockPosition(block)}
+                    >
+                      <p className={`truncate text-xs font-semibold ${styles.title}`}>
+                        {block.title}
+                      </p>
+
+                      <p className={`mt-1 whitespace-nowrap text-[10px] font-medium ${styles.time}`}>
+                        {block.startTime} – {block.endTime}
+                      </p>
+                    </article>
+                  );
+                })}
               </div>
             ))}
           </div>
         </div>
       )}
+
+      {/* EVENT LEGEND */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="size-2.5 rounded-full bg-emerald-500" />
+          <span className="text-xs text-slate-600">Tasks</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="size-2.5 rounded-full bg-blue-500" />
+          <span className="text-xs text-slate-600">Meetings</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="size-2.5 rounded-full bg-violet-500" />
+          <span className="text-xs text-slate-600">Other activities</span>
+        </div>
+      </div>
 
       {/* EMPTY STATE */}
       {scheduleBlocks.length === 0 && (
