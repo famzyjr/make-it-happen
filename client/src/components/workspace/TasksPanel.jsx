@@ -17,10 +17,12 @@ import {
   Pencil,
   Trash2,
   Clock3,
+  CalendarDays,
   X,
 } from "lucide-react";
 
 import { useTasks } from "../../context/TaskContext";
+import { useSchedule } from "../../context/ScheduleContext";
 import AddTaskModal from "../tasks/AddTaskModal";
 
 const categoryColors = {
@@ -41,6 +43,16 @@ function formatDuration(seconds) {
     .join(":");
 }
 
+function getTodayDate() {
+  const today = new Date();
+
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
 export default function TasksPanel() {
   const {
     tasks,
@@ -49,6 +61,13 @@ export default function TasksPanel() {
     deleteTask,
     toggleTask,
   } = useTasks();
+
+  const {
+    scheduleBlocks,
+    addScheduleBlock,
+    updateScheduleBlock,
+    deleteScheduleBlock,
+  } = useSchedule();
 
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -59,6 +78,15 @@ export default function TasksPanel() {
 
   const [expandedTaskId, setExpandedTaskId] = useState(null);
   const [areAllExpanded, setAreAllExpanded] = useState(false);
+
+  // Task scheduling state.
+  const [schedulingTask, setSchedulingTask] = useState(null);
+
+  const [scheduleForm, setScheduleForm] = useState({
+    date: "",
+    startTime: "09:00",
+    duration: 60,
+  });
 
   // One active task timer at a time.
   const [timer, setTimer] = useState({
@@ -80,6 +108,7 @@ export default function TasksPanel() {
     return () => window.clearInterval(interval);
   }, [timer.startedAt]);
 
+  // Filter tasks using the search input.
   const visibleTasks = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -103,19 +132,38 @@ export default function TasksPanel() {
     (task) => task.status === "Completed"
   );
 
+  // Check whether a task already has a calendar entry.
+  function getTaskSchedule(taskId) {
+    return scheduleBlocks.find(
+      (block) => block.taskId === taskId
+    );
+  }
+
+  // Open the create task modal.
   function openCreateModal() {
     setEditingTask(null);
     setIsModalOpen(true);
   }
 
+  // Open the edit task modal.
   function openEditModal(task) {
     setEditingTask(task);
     setIsModalOpen(true);
   }
 
+  // Create or update a task.
   function handleSubmit(values) {
     if (editingTask) {
       updateTask(editingTask.id, values);
+
+      // Keep the calendar title in sync if the task is renamed.
+      const existingBlock = getTaskSchedule(editingTask.id);
+
+      if (existingBlock) {
+        updateScheduleBlock(existingBlock.id, {
+          title: values.title,
+        });
+      }
     } else {
       addTask(values);
     }
@@ -129,9 +177,16 @@ export default function TasksPanel() {
     setEditingTask(null);
   }
 
+  // Delete a task and its linked calendar entry.
   function handleDelete(id) {
     if (window.confirm("Are you sure you want to delete this task?")) {
       deleteTask(id);
+
+      scheduleBlocks
+        .filter((block) => block.taskId === id)
+        .forEach((block) => {
+          deleteScheduleBlock(block.id);
+        });
 
       if (timer.taskId === id) {
         setTimer({
@@ -139,6 +194,10 @@ export default function TasksPanel() {
           startedAt: null,
           elapsedSeconds: 0,
         });
+      }
+
+      if (expandedTaskId === id) {
+        setExpandedTaskId(null);
       }
     }
   }
@@ -156,9 +215,9 @@ export default function TasksPanel() {
     }
   }
 
+  // Start, pause, or resume a task timer.
   function handleStartTask(task) {
     if (timer.taskId === task.id) {
-      // Pause the current timer.
       const elapsed =
         timer.elapsedSeconds +
         (timer.startedAt
@@ -174,14 +233,12 @@ export default function TasksPanel() {
       return;
     }
 
-    // Start a new task timer.
     setTimer({
       taskId: task.id,
       startedAt: Date.now(),
       elapsedSeconds: 0,
     });
 
-    // Mark the task as in progress if it was pending.
     if (task.status === "Pending") {
       updateTask(task.id, {
         status: "In progress",
@@ -213,9 +270,107 @@ export default function TasksPanel() {
     setAreAllExpanded(false);
   }
 
+  // Open the scheduling modal.
+  function openScheduleModal(task) {
+    const existingBlock = getTaskSchedule(task.id);
+
+    setSchedulingTask(task);
+
+    setScheduleForm({
+      date: existingBlock?.date || getTodayDate(),
+      startTime: existingBlock?.startTime || "09:00",
+      duration: existingBlock
+        ? calculateDuration(existingBlock.startTime, existingBlock.endTime)
+        : Number(task.estimatedMinutes) || 60,
+    });
+  }
+
+  function closeScheduleModal() {
+    setSchedulingTask(null);
+  }
+
+  // Calculate duration between two HH:mm values.
+  function calculateDuration(startTime, endTime) {
+    if (!startTime || !endTime) return 60;
+
+    const [startHours, startMinutes] = startTime
+      .split(":")
+      .map(Number);
+
+    const [endHours, endMinutes] = endTime
+      .split(":")
+      .map(Number);
+
+    const start = startHours * 60 + startMinutes;
+    const end = endHours * 60 + endMinutes;
+
+    return Math.max(1, end - start);
+  }
+
+  // Save a task to the calendar.
+  function handleScheduleSubmit(event) {
+    event.preventDefault();
+
+    if (!schedulingTask) return;
+
+    const duration = Number(scheduleForm.duration);
+
+    if (
+      !scheduleForm.date ||
+      !scheduleForm.startTime ||
+      !Number.isFinite(duration) ||
+      duration < 1
+    ) {
+      window.alert("Please provide a valid date, start time, and duration.");
+      return;
+    }
+
+    const [hours, minutes] = scheduleForm.startTime
+      .split(":")
+      .map(Number);
+
+    const startMinutes = hours * 60 + minutes;
+    const endMinutes = startMinutes + duration;
+
+    // Do not allow a task to extend into the next day.
+    if (endMinutes > 1440) {
+      window.alert(
+        "This task would end after midnight. Please choose an earlier start time or shorter duration."
+      );
+      return;
+    }
+
+    const endHours = Math.floor(endMinutes / 60);
+    const remainingMinutes = endMinutes % 60;
+
+    const endTime = `${String(endHours).padStart(2, "0")}:${String(
+      remainingMinutes
+    ).padStart(2, "0")}`;
+
+    const existingBlock = getTaskSchedule(schedulingTask.id);
+
+    const scheduleData = {
+      taskId: schedulingTask.id,
+      title: schedulingTask.title,
+      date: scheduleForm.date,
+      startTime: scheduleForm.startTime,
+      endTime,
+      type: "task",
+    };
+
+    if (existingBlock) {
+      updateScheduleBlock(existingBlock.id, scheduleData);
+    } else {
+      addScheduleBlock(scheduleData);
+    }
+
+    closeScheduleModal();
+  }
+
   const allExpanded =
     areAllExpanded ||
-    activeTasks.every((task) => task.id === expandedTaskId);
+    (activeTasks.length > 0 &&
+      activeTasks.every((task) => task.id === expandedTaskId));
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-slate-50">
@@ -277,7 +432,6 @@ export default function TasksPanel() {
           aria-labelledby="free-time-heading"
           className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
         >
-
           {/* SECTION HEADER */}
           <button
             type="button"
@@ -338,12 +492,13 @@ export default function TasksPanel() {
                     categoryColors[task.category] ||
                     categoryColors.default;
 
+                  const existingSchedule = getTaskSchedule(task.id);
+
                   return (
                     <article
                       key={task.id}
                       className="border-b border-slate-100 last:border-b-0"
                     >
-
                       {/* TASK SUMMARY */}
                       <div className="p-3">
 
@@ -425,6 +580,19 @@ export default function TasksPanel() {
                               </p>
                             )}
 
+                            {existingSchedule && (
+                              <div className="rounded-lg bg-emerald-50 p-2">
+                                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+                                  <CalendarDays size={13} aria-hidden="true" />
+                                  Scheduled
+                                </p>
+
+                                <p className="mt-1 text-[11px] text-emerald-700">
+                                  {existingSchedule.date} · {existingSchedule.startTime} – {existingSchedule.endTime}
+                                </p>
+                              </div>
+                            )}
+
                             {elapsed > 0 && (
                               <p className="font-mono text-xs font-semibold text-emerald-700">
                                 Time tracked: {formatDuration(elapsed)}
@@ -468,6 +636,23 @@ export default function TasksPanel() {
                             Mark Done
                           </button>
 
+                          {/* SCHEDULE TASK */}
+                          <button
+                            type="button"
+                            onClick={() => openScheduleModal(task)}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 hover:text-indigo-800 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                          >
+                            <CalendarDays
+                              size={15}
+                              aria-hidden="true"
+                            />
+
+                            {existingSchedule
+                              ? "Reschedule"
+                              : "Schedule"}
+                          </button>
+
+                          {/* TASK TIMER */}
                           <button
                             type="button"
                             onClick={() => handleStartTask(task)}
@@ -660,6 +845,146 @@ export default function TasksPanel() {
           Add a task
         </button>
       </div>
+
+      {/* SCHEDULE TASK MODAL */}
+      {schedulingTask && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeScheduleModal();
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="schedule-task-heading"
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2
+                  id="schedule-task-heading"
+                  className="text-lg font-bold text-slate-900"
+                >
+                  Schedule task
+                </h2>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Add this task to your planner.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeScheduleModal}
+                aria-label="Close scheduling window"
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm font-semibold text-slate-800">
+              {schedulingTask.title}
+            </p>
+
+            <form
+              onSubmit={handleScheduleSubmit}
+              className="mt-4 space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="schedule-date"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Date
+                </label>
+
+                <input
+                  id="schedule-date"
+                  type="date"
+                  required
+                  value={scheduleForm.date}
+                  onChange={(event) =>
+                    setScheduleForm((current) => ({
+                      ...current,
+                      date: event.target.value,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="schedule-start-time"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Start time
+                </label>
+
+                <input
+                  id="schedule-start-time"
+                  type="time"
+                  required
+                  value={scheduleForm.startTime}
+                  onChange={(event) =>
+                    setScheduleForm((current) => ({
+                      ...current,
+                      startTime: event.target.value,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="schedule-duration"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Duration (minutes)
+                </label>
+
+                <input
+                  id="schedule-duration"
+                  type="number"
+                  min="1"
+                  max="1440"
+                  required
+                  value={scheduleForm.duration}
+                  onChange={(event) =>
+                    setScheduleForm((current) => ({
+                      ...current,
+                      duration: event.target.value,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={closeScheduleModal}
+                  className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="flex-1 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  Save schedule
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {/* ADD / EDIT TASK MODAL */}
       <AddTaskModal
