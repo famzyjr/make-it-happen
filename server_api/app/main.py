@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .config import settings
 from .database import init_db
-from .routers import auth
+from .routers import auth, captures
 
 
 @asynccontextmanager
@@ -19,7 +19,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    description="Authentication and account API for the Make It Happen app.",
+    description="Authentication, account and reviewable task suggestion API for Make It Happen.",
     version=__version__,
     lifespan=lifespan,
 )
@@ -37,6 +37,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix=settings.api_prefix)
+app.include_router(captures.router, prefix=settings.api_prefix)
 
 
 @app.get("/", tags=["health"])

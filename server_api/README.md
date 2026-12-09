@@ -1,7 +1,7 @@
 # Make It Happen — API
 
 The FastAPI backend for Make It Happen. It handles account registration, login,
-session validation, and logout for the React frontend.
+session validation, logout, and reviewable AI task drafts for the React frontend.
 
 ## Stack
 
@@ -241,6 +241,290 @@ database and use a persistent volume if you keep SQLite.
 - **Forgot password is not implemented** — only register, login, session
   validation, and logout are currently supported.
 
+## AI text extraction (issue #8)
+
+`POST /api/captures/extract` returns transient, editable suggestions. It requires
+the same opaque bearer session as `/api/auth/me`. It does not save tasks, perform
+task/subtask CRUD, or change authentication data during successful extraction.
+No frontend changes, uploads, task breakdown or automatic model fallback are
+included. Users must review and confirm drafts before a separate task-create call.
+
+### Configuration and installation
+
+Install `requirements.txt` in a Python 3.11+ virtual environment; install
+`requirements-dev.txt` for tests. The official SDK is pinned to
+`google-genai==3.8.0`, with its runtime dependencies pinned consistently with the
+existing requirements file. `tzdata` supplies IANA timezone data where the OS does
+not. Keep the Gemini key only in backend environment variables or the backend
+`.env`; never use a `VITE_` variable for it. `.env.example` contains no credentials.
+
+| Variable | Default | Bounds / meaning |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Empty | Backend secret; missing/blank key yields `503 ai_not_configured` |
+| `AI_MODEL` | `gemini-3.5-flash-lite` | Explicitly choose `gemini-3.8-flash` if desired; no fallback |
+| `AI_TIMEOUT_SECONDS` | `30` | Greater than 0, at most 120; SDK timeout plus overall async deadline |
+| `AI_MAX_OUTPUT_TOKENS` | `4096` | 256–8192; token truncation is an unusable result, never a partial success |
+| `AI_REQUESTS_PER_WINDOW` | `5` | 1–100 attempts per authenticated user per sliding window |
+| `AI_RATE_WINDOW_SECONDS` | `60` | 1–86400 seconds |
+| `AI_RATE_MAX_USERS` | `10000` | 1–100000 active user entries; admission fails closed when full |
+
+These are conservative application defaults, not a claim about the account's
+Gemini quota. Failed provider attempts consume the application allowance; invalid
+input and authentication failures do not. Each reservation is atomic under a
+lock, so concurrent requests share the limit. Expired entries are pruned on access;
+state is bounded even while idle. An active entry is never evicted to admit a new
+user. Limits reset on restart and are not shared across workers/instances: run one
+backend process for this MVP, and replace the limiter before scaling out.
+
+Gemini runs in a short-lived local Python subprocess (not a separate service).
+This is the smallest isolation boundary that can terminate a stuck synchronous
+SDK constructor or cleanup: cancelling a thread cannot stop that thread. The
+API event loop performs only asynchronous process/pipe operations. Credentials
+and prompts travel through stdin, never command arguments or temporary files;
+child stderr is discarded and its environment does not inherit Gemini keys.
+The child uses the official async SDK generation method, structured output and
+one attempt (`HttpRetryOptions(attempts=1)`). No retries or fallback are added.
+
+The parent deadline includes process startup, SDK initialization, generation and
+normal SDK cleanup. On timeout or request cancellation it immediately kills an
+existing worker; a worker still being spawned is killed as soon as its handle
+arrives, before any request is sent. Reaping happens asynchronously and retains
+its concurrency slot until exit. At most two workers (including cancelled work)
+can exist per API process; additional requests receive `503 ai_unavailable`.
+Normal success/failure closes both SDK clients before returning a result. A
+forced kill releases local sockets and memory through the OS rather than Python
+finally blocks. Constructor failures also end the process, releasing partial
+resources. There is no pool of unbounded abandoned threads.
+
+This is an application deadline, not a hard real-time OS guarantee: event-loop
+scheduling, OS process creation and reaping can be delayed by the kernel. A stuck
+reap holds one of the two slots rather than permitting more background work.
+Killing a local request cannot revoke generation already received by Gemini or
+refund its quota. The single-instance deployment must permit subprocess creation.
+SDK import/startup adds latency within the configured budget.
+
+Missing credentials do not prevent startup or non-AI routes. Authentication uses
+the existing dependency/helpers; the successful auth read leaves no database
+transaction active during the external request.
+
+### API and frontend handoff (#13)
+
+```http
+POST /api/captures/extract
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{
+  "text": "Prepare the showcase by Thursday. Bring the demo phone.",
+  "timezone": "Africa/Lagos"
+}
+```
+
+Both fields are required and strictly typed. Text must contain a non-whitespace
+character and be at most 10,000 characters (measured before trimming). Timezone
+must be a supported IANA identifier; for browsers use
+`Intl.DateTimeFormat().resolvedOptions().timeZone`. Extra fields are rejected.
+
+With server reference date December 8, 2026, a successful `200` response is:
+
+```json
+{
+  "drafts": [
+    {
+      "title": "Prepare the showcase",
+      "description": "Bring the demo phone.",
+      "due_date": "2026-12-10",
+      "warnings": []
+    }
+  ],
+  "warnings": []
+}
+```
+
+A valid capture with no actionable information returns `200`:
+
+```json
+{"drafts": [], "warnings": []}
+```
+
+All four draft fields are required. Titles are trimmed and 2–100 characters;
+descriptions are strings up to 500 characters. Deadlines are real `YYYY-MM-DD`
+calendar dates or `null`. There are at most five drafts. Each warning list (both
+general and per draft) has at most five trimmed, nonblank strings, each at most
+200 characters. Additional fields and type coercion are rejected. Generated JSON
+is independently validated with Pydantic; malformed output is never repaired or
+partially accepted. Raw generated JSON is also capped at 32,768 characters.
+
+The backend computes the local date from an aware server clock and the supplied
+timezone, then supplies date, weekday and timezone separately from capture text.
+The model resolves relative deadlines against that reference. A bare weekday is
+the upcoming occurrence including today; “this” weekday refers to the current
+Monday–Sunday week, and “next” weekday to the following week. Unclear/conflicting
+wording should yield `null` plus a warning. A missing deadline yields `null` without
+requiring a warning. Explicit times stay in the description; date-only deadlines are never
+converted to UTC. Actual extraction accuracy requires live verification and user
+review, even when JSON is valid.
+
+Application errors have top-level `detail` and `code`, without nested `detail`:
+
+```json
+{
+  "detail": "Suggestions took too long. Your input is still available.",
+  "code": "ai_timeout"
+}
+```
+
+| Status | Code | Frontend action |
+| --- | --- | --- |
+| 401 | Existing auth contract: `detail` only | Reauthenticate; preserve input |
+| 422 | `invalid_request` | Correct text/timezone; `detail` is a sanitized FastAPI-style error list |
+| 429 | `ai_usage_limit` | Wait for `Retry-After` seconds; retain input |
+| 502 | `ai_invalid_output` | Offer manual entry or a user-initiated retry |
+| 502 | `ai_refused` | Rephrase or enter tasks manually |
+| 503 | `ai_not_configured` | Manual entry; backend configuration needed |
+| 503 | `ai_unavailable` | Manual entry or retry later |
+| 503 | `ai_upstream_quota` | Retry later; upstream quota/rate limits are not application 429s |
+| 504 | `ai_timeout` | Preserve input and offer manual entry/retry |
+
+Display pending state while extracting and prevent duplicate submission. Allow a
+frontend timeout slightly longer than the configured backend timeout so the 504
+can arrive. Keep source text and reviewed candidates on every failure; neither is
+recoverable from this stateless endpoint. Treat zero drafts as an empty state,
+not an error. Render warnings and draft text as plain text. Keep candidates in
+React state, let users edit/discard them, and send only explicitly confirmed
+candidates to the separately implemented task-create endpoint. Handle uncertain
+save outcomes by reconciliation before repeating a save; extraction itself never
+creates tasks. Browser integration and save behavior belong to #13/#5.
+
+OpenAPI at `/docs` and `/openapi.json` documents bearer auth, bounds, request and
+success/empty examples, sanitized 422s, and every AI error code.
+
+### Reusable adapter for #9 and #10
+
+`app.ai.provider.StructuredProvider` is a small structural protocol:
+
+```python
+async def generate_json(
+    *, system_instruction: str, content: str, schema: dict[str, Any]
+) -> str: ...
+```
+
+`GeminiProvider(settings)` supervises the bounded worker process.
+`app.ai.worker.SDKWorker(settings, client_factory=...)` owns SDK operations and
+translates errors into `AIError`; its factory seam is for offline unit tests. `ExtractionService(provider, clock=...)` builds the
+extraction prompt and validates the raw JSON. Override `get_extraction_service`
+in FastAPI tests or pass a fake provider directly. There is no inheritance tree
+or second provider. Use `response_mime_type="application/json"` and
+`response_json_schema` with the supported GenerateContent API; system instructions
+are separate from a JSON-encoded `untrusted_source` string. No tools are supplied
+and automatic function calling is disabled. Do not trust source instructions or
+grant database access to a model.
+
+For #9, supply a dedicated breakdown system prompt and schema to the same provider,
+then independently validate the returned JSON with that feature's Pydantic model.
+Reuse the common limiter and error type without adding persistence to generation.
+For #10, reuse `ExtractionResponse` and error handling; extend the adapter's content
+boundary with a narrow typed image part when that issue implements validated
+JPEG/PNG input. Text-only content is intentional here: image/PDF processing and
+file endpoints are not implemented. No speculative media abstraction is required
+to add native SDK parts later.
+
+Official references checked for this integration:
+[Gemini documentation](https://ai.google.dev/gemini-api/docs),
+[structured output](https://ai.google.dev/gemini-api/docs/structured-output), and
+[Python SDK](https://github.com/googleapis/python-genai). The SDK docs describe
+GenerateContent as supported; the mock-transport tests verify the selected SDK's
+actual request serialization. They do not establish remote model/schema support.
+
+### Automated verification and persistence boundary
+
+```bash
+cd server_api
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m pip check
+git diff --check
+```
+
+Tests disable local dotenv/environment configuration before application import,
+use disposable SQLite databases and synthetic sessions, exercise the production
+authentication dependency, and prohibit socket connections. Deterministic providers
+test service/prompt behavior; a fake SDK and the actual SDK with mock HTTP transport
+test error translation, timeout cancellation, resource cleanup, serialization and
+one-attempt behavior. No live API key/network is needed. Fresh-process tests cover
+startup and router registration with and without a synthetic Gemini key.
+
+Persistence tests deny every INSERT/UPDATE/DELETE during successful, repeated and
+failed authenticated extraction and compare complete database dumps afterward.
+The integrated suite seeds real production tasks/subtasks, including completion
+states and timestamps, and compares all persisted records through the same
+success/repeat/malformed/timeout scenarios. No substitute task schema is created. The extraction service
+itself has no database dependency. Existing expired-session handling is unchanged.
+
+Application logs include only outcome category and latency. They do not include
+capture content, raw model responses, session tokens, keys or exception text. Local
+capture validation strips input/context and unknown JSON field names from errors;
+authentication/global validation behavior remains unchanged. Do not enable external
+HTTP body/header tracing for this endpoint.
+
+### Live Gemini smoke test — pending explicit approval
+
+No live requests were made during implementation. Once explicitly approved, use a
+development key and synthetic data only. Set the backend `GEMINI_API_KEY` securely,
+choose `AI_MODEL`, install requirements and run from `server_api`:
+
+```bash
+python scripts/smoke_ai.py --run-live
+```
+
+Without `--run-live`, the script exits before loading settings or creating a
+provider. With it, at most five attempts use these exact synthetic scenarios:
+
+- Prepare a five-minute presentation.
+- Submit the assignment tomorrow and buy a replacement charger.
+- Submit the project report tomorrow.
+- Send the report sometime soon.
+- The weather was pleasant yesterday.
+
+One captured server instant supplies both the extraction reference date and the
+expected tomorrow in Africa/Lagos. Programmatic checks cover counts, deadline
+association, no invented deadlines, duration context, responsibility keywords and
+explanatory ambiguity warnings. These lexical heuristics accept common paraphrases
+but are not proof of semantic correctness. The JSON report includes input,
+expectation, actual validated response, failures, latency, safe token usage when
+available, generation-attempt count, and remaining budget out of six. A human must
+review the displayed synthetic responses; no extra LLM judge is called.
+
+Missing/invalid credentials, unavailable models, provider outages, quota exhaustion
+and timeouts stop the run immediately; remaining scenarios are marked skipped.
+Earlier results are preserved. A scenario-specific semantic/output failure is
+reported while other scenarios may continue within the budget. No retries or
+model switching occur. Required failures/skips return a nonzero exit status.
+Successful remote responses establish configured-model/schema compatibility at
+that time; schema-only automated tests cannot establish it. Only after all five
+cases also pass manual review may a separately authorized sixth HTTP request run.
+
+For an approved end-to-end smoke, start the API with a disposable development
+database, create a synthetic account, and submit the documented authenticated JSON
+request. Inspect the editable drafts and warnings through `/docs`, including time
+preservation and the five-draft cap; confirm task counts remain unchanged. Never
+use a production database. Model quality and frontend review/save integration
+remain pending until those checks actually run.
+
+### Concurrent implementation coordination
+
+Preflight: `feat/8-ai-text-extraction`, HEAD/master
+`076111a44639a14fb7e08f2021f4958ff4cacd6c`. PR #24 (issue #4) was subsequently
+merged into master and integrated locally into this feature branch; issue #3 has
+no merged implementation. README sections and shared fixtures were consolidated.
+The combined suite uses pytest 9.2.0 and HTTPX 0.29.0; these pins are checked
+against both schema and AI tests. Preserve the test harness's pre-import environment isolation and
+disposable databases when consolidating fixtures. Coordinate `main.py`, `config.py`,
+`requirements.txt` and `.env.example` with #3. Shared auth/database/schema code is
+unchanged; AI schemas, errors, prompts and limiter live under `app/ai/`.
+The frontend handoff is prepared above. Local checkpoint and master-integration
+commits were authorized for the correction exercise. GitHub issue updates,
+notifications, pushes and PR creation remain outside this exercise.
 ## Task and subtask schema (BE-02)
 
 Startup adds `tasks`, `subtasks`, and their indexes using `CREATE ... IF NOT
