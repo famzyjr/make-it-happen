@@ -9,6 +9,8 @@ import { useSchedule } from "../../context/ScheduleContext";
 
 const views = ["Day", "Week", "Month"];
 
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 function getDateKey(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -33,6 +35,25 @@ function getWeekDates(date) {
   });
 }
 
+// Generate all 42 dates displayed in the month calendar.
+function getMonthDates(date) {
+  const firstDay = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    1
+  );
+
+  const start = new Date(firstDay);
+  start.setDate(start.getDate() - start.getDay());
+  start.setHours(0, 0, 0, 0);
+
+  return Array.from({ length: 42 }, (_, index) => {
+    const current = new Date(start);
+    current.setDate(start.getDate() + index);
+    return current;
+  });
+}
+
 function getBlockPosition(block) {
   const [hours, minutes] = (block.startTime || "09:00")
     .split(":")
@@ -47,7 +68,7 @@ function getBlockPosition(block) {
 
   return {
     top: `${Math.max(0, (start - 480) / 60) * 64}px`,
-    height: `${Math.max(36, ((end - start) / 60) * 64)}px`,
+    height: `${Math.max(56, ((end - start) / 60) * 64)}px`,
   };
 }
 
@@ -64,15 +85,9 @@ export default function CalendarView({
   const visibleDates =
     activeView === "Day"
       ? [currentDate]
-      : activeView === "Month"
-        ? getWeekDates(
-            new Date(
-              currentDate.getFullYear(),
-              currentDate.getMonth(),
-              1
-            )
-          )
-        : weekDates;
+      : weekDates;
+
+  const monthDates = getMonthDates(currentDate);
 
   function navigateDate(direction) {
     const next = new Date(currentDate);
@@ -80,6 +95,7 @@ export default function CalendarView({
     if (activeView === "Day") {
       next.setDate(next.getDate() + direction);
     } else if (activeView === "Month") {
+      next.setDate(1);
       next.setMonth(next.getMonth() + direction);
     } else {
       next.setDate(next.getDate() + direction * 7);
@@ -91,9 +107,11 @@ export default function CalendarView({
   function getBlocksForDate(date) {
     const key = getDateKey(date);
 
-    return scheduleBlocks.filter(
-      (block) => block.date === key
-    );
+    return scheduleBlocks
+      .filter((block) => block.date === key)
+      .sort((a, b) =>
+        (a.startTime || "").localeCompare(b.startTime || "")
+      );
   }
 
   const dateLabel =
@@ -197,90 +215,172 @@ export default function CalendarView({
         </div>
       </div>
 
-      {/* CALENDAR GRID */}
-      <div className="overflow-x-auto">
-        <div
-          className="min-w-[680px]"
-          style={{
-            display: "grid",
-            gridTemplateColumns: `64px repeat(${visibleDates.length}, minmax(0, 1fr))`,
-          }}
-        >
-          <div className="border-b border-slate-100 bg-slate-50/70 p-3" />
+      {/* MONTH VIEW */}
+      {activeView === "Month" ? (
+        <div className="overflow-x-auto">
+          <div className="min-w-[700px]">
 
-          {/* DATE HEADINGS */}
-          {visibleDates.map((date) => {
-            const isToday =
-              getDateKey(date) === getDateKey(new Date());
+            {/* WEEKDAY HEADINGS */}
+            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/70">
+              {weekdays.map((day) => (
+                <div
+                  key={day}
+                  className="border-r border-slate-100 px-2 py-3 text-center text-xs font-semibold text-slate-500 last:border-r-0"
+                >
+                  {day}
+                </div>
+              ))}
+            </div>
 
-            return (
-              <div
-                key={getDateKey(date)}
-                className={`border-b border-l border-slate-100 px-2 py-3 text-center ${
-                  isToday ? "bg-emerald-50/60" : "bg-white"
-                }`}
-              >
-                <p className="text-xs font-medium text-slate-500">
-                  {formatDate(date, { weekday: "short" })}
-                </p>
+            {/* MONTH DATE CELLS */}
+            <div className="grid grid-cols-7">
+              {monthDates.map((date) => {
+                const isToday =
+                  getDateKey(date) === getDateKey(new Date());
 
-                <p
-                  className={`mx-auto mt-1 flex size-8 items-center justify-center rounded-full text-sm font-semibold ${
-                    isToday
-                      ? "bg-emerald-700 text-white"
-                      : "text-slate-800"
+                const isCurrentMonth =
+                  date.getMonth() === currentDate.getMonth();
+
+                const blocks = getBlocksForDate(date);
+
+                return (
+                  <div
+                    key={getDateKey(date)}
+                    className={`min-h-32 border-b border-r border-slate-100 p-2 last:border-r-0 ${
+                      isCurrentMonth ? "bg-white" : "bg-slate-50/60"
+                    }`}
+                  >
+                    {/* DATE NUMBER */}
+                    <div className="mb-2 flex justify-end">
+                      <span
+                        className={`flex size-7 items-center justify-center rounded-full text-xs font-semibold ${
+                          isToday
+                            ? "bg-emerald-700 text-white"
+                            : isCurrentMonth
+                              ? "text-slate-700"
+                              : "text-slate-400"
+                        }`}
+                      >
+                        {date.getDate()}
+                      </span>
+                    </div>
+
+                    {/* SCHEDULED ACTIVITIES */}
+                    <div className="space-y-1">
+                      {blocks.slice(0, 3).map((block) => (
+                        <div
+                          key={block.id}
+                          title={`${block.title} (${block.startTime} – ${block.endTime})`}
+                          className="overflow-hidden rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-1"
+                        >
+                          <p className="truncate text-[10px] font-semibold text-emerald-950">
+                            {block.title}
+                          </p>
+
+                          <p className="truncate text-[9px] text-emerald-700">
+                            {block.startTime} – {block.endTime}
+                          </p>
+                        </div>
+                      ))}
+
+                      {blocks.length > 3 && (
+                        <p className="px-1 text-[10px] font-medium text-slate-500">
+                          +{blocks.length - 3} more
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* DAY AND WEEK VIEWS */
+        <div className="overflow-x-auto">
+          <div
+            className="w-max min-w-full"
+            style={{
+              display: "grid",
+              gridTemplateColumns: `64px repeat(${visibleDates.length}, minmax(140px, 1fr))`,
+            }}
+          >
+            <div className="border-b border-slate-100 bg-slate-50/70 p-3" />
+
+            {/* DATE HEADINGS */}
+            {visibleDates.map((date) => {
+              const isToday =
+                getDateKey(date) === getDateKey(new Date());
+
+              return (
+                <div
+                  key={getDateKey(date)}
+                  className={`border-b border-l border-slate-100 px-2 py-3 text-center ${
+                    isToday ? "bg-emerald-50/60" : "bg-white"
                   }`}
                 >
-                  {date.getDate()}
-                </p>
-              </div>
-            );
-          })}
+                  <p className="text-xs font-medium text-slate-500">
+                    {formatDate(date, { weekday: "short" })}
+                  </p>
 
-          {/* TIME LABELS */}
-          <div>
-            {Array.from({ length: 12 }, (_, index) => (
-              <div
-                key={index}
-                className="h-16 border-b border-slate-100 bg-slate-50/40 pr-2 pt-1 text-right text-[11px] text-slate-400"
-              >
-                {`${String(index + 8).padStart(2, "0")}:00`}
-              </div>
-            ))}
-          </div>
+                  <p
+                    className={`mx-auto mt-1 flex size-8 items-center justify-center rounded-full text-sm font-semibold ${
+                      isToday
+                        ? "bg-emerald-700 text-white"
+                        : "text-slate-800"
+                    }`}
+                  >
+                    {date.getDate()}
+                  </p>
+                </div>
+              );
+            })}
 
-          {/* SCHEDULE COLUMNS */}
-          {visibleDates.map((date) => (
-            <div
-              key={getDateKey(date)}
-              className="relative border-l border-slate-100"
-            >
+            {/* TIME LABELS */}
+            <div>
               {Array.from({ length: 12 }, (_, index) => (
                 <div
                   key={index}
-                  className="h-16 border-b border-slate-100"
-                />
-              ))}
-
-              {getBlocksForDate(date).map((block) => (
-                <article
-                  key={block.id}
-                  className="absolute left-1 right-1 overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50 p-2 shadow-sm"
-                  style={getBlockPosition(block)}
+                  className="h-16 border-b border-slate-100 bg-slate-50/40 pr-2 pt-1 text-right text-[11px] text-slate-400"
                 >
-                  <p className="truncate text-xs font-semibold text-emerald-950">
-                    {block.title}
-                  </p>
-
-                  <p className="mt-1 text-[10px] font-medium text-emerald-700">
-                    {block.startTime} – {block.endTime}
-                  </p>
-                </article>
+                  {`${String(index + 8).padStart(2, "0")}:00`}
+                </div>
               ))}
             </div>
-          ))}
+
+            {/* SCHEDULE COLUMNS */}
+            {visibleDates.map((date) => (
+              <div
+                key={getDateKey(date)}
+                className="relative min-w-0 border-l border-slate-100"
+              >
+                {Array.from({ length: 12 }, (_, index) => (
+                  <div
+                    key={index}
+                    className="h-16 border-b border-slate-100"
+                  />
+                ))}
+
+                {getBlocksForDate(date).map((block) => (
+                  <article
+                    key={block.id}
+                    className="absolute left-1 right-1 overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50 p-2 shadow-sm"
+                    style={getBlockPosition(block)}
+                  >
+                    <p className="truncate text-xs font-semibold text-emerald-950">
+                      {block.title}
+                    </p>
+
+                    <p className="mt-1 whitespace-nowrap text-[10px] font-medium text-emerald-700">
+                      {block.startTime} – {block.endTime}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* EMPTY STATE */}
       {scheduleBlocks.length === 0 && (
