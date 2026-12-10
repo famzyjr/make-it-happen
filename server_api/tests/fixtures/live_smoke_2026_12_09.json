@@ -1,0 +1,48 @@
+{
+  "provenance": "Exact validated responses and local reference date from the prior authorized live verification report.",
+  "reference_date": "2026-12-09",
+  "timezone": "Africa/Lagos",
+  "expected_tomorrow": "2026-12-10",
+  "scenarios": [
+    {
+      "scenario": "single",
+      "input": "Prepare a five-minute presentation.",
+      "response": {
+        "drafts": [{"title": "Prepare presentation", "description": "Prepare a five-minute presentation.", "due_date": null, "warnings": []}],
+        "warnings": []
+      }
+    },
+    {
+      "scenario": "multiple",
+      "input": "Submit the assignment tomorrow and buy a replacement charger.",
+      "response": {
+        "drafts": [
+          {"title": "Submit the assignment", "description": "Submit the assignment.", "due_date": "2026-12-10", "warnings": []},
+          {"title": "Buy a replacement charger", "description": "Buy a replacement charger.", "due_date": null, "warnings": []}
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "scenario": "relative",
+      "input": "Submit the project report tomorrow.",
+      "response": {
+        "drafts": [{"title": "Submit project report", "description": "Submit the project report.", "due_date": "2026-12-10", "warnings": []}],
+        "warnings": []
+      }
+    },
+    {
+      "scenario": "ambiguous",
+      "input": "Send the report sometime soon.",
+      "response": {
+        "drafts": [{"title": "Send the report", "description": "Send the report sometime soon.", "due_date": null, "warnings": ["Deadline is uncertain or missing."]}],
+        "warnings": []
+      }
+    },
+    {
+      "scenario": "no_action",
+      "input": "The weather was pleasant yesterday.",
+      "response": {"drafts": [], "warnings": []}
+    }
+  ]
+}

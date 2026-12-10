@@ -14,18 +14,20 @@ const registerSchema = z
     name: z
       .string()
       .trim()
-      .min(2, "Name must have at least 2 characters")
-      .max(60, "Name is too long"),
+      .refine((value) => [...value].length >= 2, "Name must have at least 2 characters")
+      .refine((value) => [...value].length <= 60, "Name is too long"),
 
     email: z
       .string()
       .trim()
       .min(1, "Email is required")
-      .email("Enter a valid email address"),
+      .refine((value) => [...value.toLowerCase()].length <= 254, "Email is too long")
+      .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, "Enter a valid email address"),
 
     password: z
       .string()
-      .min(8, "Password must have at least 8 characters")
+      .refine((value) => [...value].length >= 8, "Password must have at least 8 characters")
+      .refine((value) => [...value].length <= 128, "Password is too long")
       .regex(/[A-Z]/, "Include at least one uppercase letter")
       .regex(/[0-9]/, "Include at least one number"),
 

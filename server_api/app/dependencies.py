@@ -12,10 +12,10 @@ from .security import hash_session_token, parse_iso, utcnow
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-def _unauthorized(detail: str = "Invalid or expired session") -> HTTPException:
+def invalid_session() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=detail,
+        detail="Invalid or expired session",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -27,7 +27,7 @@ def get_current_user(
     """Resolve the bearer token to an active user session."""
 
     if credentials is None or credentials.scheme.lower() != "bearer":
-        raise _unauthorized()
+        raise invalid_session()
 
     token_hash = hash_session_token(credentials.credentials)
     row = db.execute(
@@ -40,12 +40,8 @@ def get_current_user(
         (token_hash,),
     ).fetchone()
 
-    if row is None:
-        raise _unauthorized()
-
-    if parse_iso(row["expires_at"]) <= utcnow():
-        db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
-        raise _unauthorized()
+    if row is None or parse_iso(row["expires_at"]) <= utcnow():
+        raise invalid_session()
 
     return UserPublic(
         id=row["id"],

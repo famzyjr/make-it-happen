@@ -1,0 +1,235 @@
+"""Authenticated, transient task suggestions from text or an image."""
+
+import logging
+from functools import lru_cache
+from time import monotonic
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+
+from ..ai.errors import AIError, ERRORS
+from ..ai.extraction import ExtractionService
+from ..ai.images import MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES
+from ..ai.limits import UsageLimiter
+from ..ai.provider import GeminiProvider
+from ..ai.schemas import (
+    AIErrorResponse,
+    AuthenticationErrorResponse,
+    ExtractRequest,
+    ExtractionResponse,
+    SafeValidationResponse,
+)
+from ..ai.uploads import TIMEZONE_ADAPTER, read_image_upload
+from ..config import settings
+from ..dependencies import get_current_user
+from ..schemas import UserPublic
+
+logger = logging.getLogger(__name__)
+
+
+class CaptureRoute(APIRoute):
+    """Sanitize AI route errors locally without changing auth/global handlers."""
+
+    auth_error_code = None
+    invalid_request_detail = "Invalid request field. Check text and timezone requirements."
+    validation_fields = ("body", "text", "timezone")
+    outcome_label = "capture"
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe_handler(request: Request):
+            started = monotonic()
+            outcome = "completed"
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                outcome = "invalid_request"
+                details = []
+                for error in exc.errors():
+                    # Unknown JSON keys can themselves contain capture secrets.
+                    loc = [
+                        part if isinstance(part, int) or part in self.validation_fields
+                        else "field"
+                        for part in error["loc"]
+                    ]
+                    details.append({
+                        "loc": loc,
+                        "msg": self.invalid_request_detail,
+                        "type": error["type"],
+                    })
+                return JSONResponse(
+                    status_code=422, content={"detail": details, "code": outcome}
+                )
+            except AIError as exc:
+                outcome = exc.code
+                headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else {}
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail, "code": exc.code},
+                    headers=headers,
+                )
+            except HTTPException as exc:
+                outcome = f"http_{exc.status_code}"
+                if exc.status_code == 401 and self.auth_error_code:
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": exc.detail, "code": self.auth_error_code},
+                        headers=exc.headers,
+                    )
+                raise
+            finally:
+                logger.info(
+                    "%s outcome=%s latency_ms=%d", self.outcome_label, outcome,
+                    (monotonic() - started) * 1000,
+                )
+
+        return safe_handler
+
+
+class FileCaptureRoute(CaptureRoute):
+    auth_error_code = "invalid_session"
+
+
+router = APIRouter(prefix="/captures", tags=["captures"], route_class=CaptureRoute)
+file_router = APIRouter(route_class=FileCaptureRoute)
+
+
+def get_extraction_service() -> ExtractionService:
+    # No SDK client or credential requirement at application import/startup.
+    return ExtractionService(GeminiProvider(settings))
+
+
+@lru_cache
+def get_usage_limiter() -> UsageLimiter:
+    return UsageLimiter(
+        settings.ai_requests_per_window,
+        settings.ai_rate_window_seconds,
+        settings.ai_rate_max_users,
+    )
+
+
+SUCCESS_EXAMPLE = {
+    "drafts": [{
+        "title": "Prepare the showcase",
+        "description": "Bring the demo phone.",
+        "due_date": "2026-12-10",
+        "warnings": [],
+    }],
+    "warnings": [],
+}
+
+def error_responses(*statuses: int) -> dict[int, dict]:
+    return {
+        status: {
+            "model": AIErrorResponse,
+            "description": ", ".join(code for code, (value, _) in ERRORS.items() if value == status),
+            "content": {"application/json": {"examples": {
+                code: {"value": {"detail": detail, "code": code}}
+                for code, (value, detail) in ERRORS.items() if value == status
+            }}},
+        }
+        for status in statuses
+    }
+
+
+AI_RESPONSES = error_responses(429, 502, 503, 504)
+AI_RESPONSES[429]["headers"] = {
+    "Retry-After": {"description": "Seconds until another request can be admitted", "schema": {"type": "integer"}},
+}
+
+
+@router.post(
+    "/extract",
+    response_model=ExtractionResponse,
+    summary="Extract reviewable task drafts from text",
+    description=(
+        "Requires a valid bearer session. Accepts 1–10,000 characters of nonblank text "
+        "and an IANA timezone. Returns at most five editable drafts; never saves tasks. "
+        "Reference date is derived on the server in the user's timezone. Default AI "
+        "timeout: 30 seconds (configurable). Review and confirmation are required before "
+        "any separate save. Example uses reference date 2026-12-08."
+    ),
+    responses={
+        200: {"content": {"application/json": {"examples": {
+            "drafts": {"value": SUCCESS_EXAMPLE},
+            "no_action": {"value": {"drafts": [], "warnings": []}},
+        }}}},
+        401: {"model": AuthenticationErrorResponse, "description": "Missing, invalid or expired session"},
+        422: {"model": SafeValidationResponse, "description": "Invalid request; sensitive input is omitted"},
+        **AI_RESPONSES,
+    },
+)
+async def extract(
+    payload: ExtractRequest,
+    current_user: UserPublic = Depends(get_current_user),
+    service: ExtractionService = Depends(get_extraction_service),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+) -> ExtractionResponse:
+    limiter.acquire(current_user.id)
+    return await service.extract(payload)
+
+
+IMAGE_SUCCESS_EXAMPLE = {
+    "drafts": [{
+        "title": "Submit network assignment",
+        "description": "Include the required diagrams.",
+        "due_date": "2026-12-10",
+        "warnings": [],
+    }],
+    "warnings": [],
+}
+
+
+@file_router.post(
+    "/extract-file",
+    response_model=ExtractionResponse,
+    summary="Extract reviewable task drafts from an image",
+    description=(
+        "Requires a valid bearer session and a multipart form containing one JPEG or PNG "
+        "and one IANA timezone. Single-frame images only. "
+        f"Maximum file size is {MAX_UPLOAD_BYTES:,} bytes (5 MB). "
+        f"Maximum decoded resolution is {MAX_IMAGE_PIXELS:,} pixels (16 megapixels). "
+        "Returns up to five editable drafts or an empty list. Relative deadlines use "
+        "the server date in the supplied timezone. Uploads and drafts are never saved."
+    ),
+    openapi_extra={
+        # Declaring File/Form parameters would make FastAPI parse before auth.
+        "requestBody": {
+            "required": True,
+            "content": {"multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["file", "timezone"],
+                    "properties": {
+                        "file": {"type": "string", "format": "binary", "description": "Single-frame JPEG or PNG"},
+                        "timezone": TIMEZONE_ADAPTER.json_schema(),
+                    },
+                },
+            }},
+        },
+    },
+    responses={
+        200: {"content": {"application/json": {"examples": {
+            "drafts": {"value": IMAGE_SUCCESS_EXAMPLE},
+            "no_action": {"value": {"drafts": [], "warnings": []}},
+        }}}},
+        **error_responses(401, 413, 415, 422),
+        **AI_RESPONSES,
+    },
+)
+async def extract_file(
+    request: Request,
+    current_user: UserPublic = Depends(get_current_user),
+    service: ExtractionService = Depends(get_extraction_service),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+) -> ExtractionResponse:
+    limiter.acquire(current_user.id)
+    image, timezone = await read_image_upload(request)
+    return await service.extract_image(image, timezone)
+
+
+router.include_router(file_router)
