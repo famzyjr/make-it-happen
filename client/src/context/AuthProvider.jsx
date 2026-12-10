@@ -1,117 +1,87 @@
-import { useEffect, useState } from "react";
 
-import { authService } from "../services/authService";
-import { AuthContext } from "./AuthContext";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
-const STORAGE_KEY = "make-it-happen-auth";
+import {
+  loginUser,
+  registerUser,
+  getCurrentUser,
+  logoutUser,
+} from "../services/authService";
 
-function getStoredSession() {
-  try {
-    const storedSession = localStorage.getItem(STORAGE_KEY);
+import { TOKEN_KEY } from "../services/api";
 
-    if (!storedSession) {
-      return null;
-    }
-
-    const session = JSON.parse(storedSession);
-
-    if (!session?.token || !session?.user) {
-      return null;
-    }
-
-    return session;
-  } catch {
-    return null;
-  }
-}
+const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(getStoredSession);
-  const [isLoading, setIsLoading] = useState(
-    () => Boolean(getStoredSession()?.token)
-  );
+  const [user, setUser] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
 
+  // Restore and validate an existing session on page refresh.
   useEffect(() => {
-    if (session) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
+    async function restoreSession() {
+      const token = localStorage.getItem(TOKEN_KEY);
+
+      if (!token) {
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        const currentUser = await getCurrentUser(token);
+        setUser(currentUser);
+      } catch (error) {
+        console.error("Session validation failed:", error);
+
+       if (error.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+        }
+      } finally {
+        setIsLoading(false);
+      }
     }
-  }, [session]);
 
-  useEffect(() => {
-    const storedSession = getStoredSession();
-
-    if (!storedSession?.token) {
-      return undefined;
-    }
-
-    let isCancelled = false;
-
-    authService
-      .me(storedSession.token)
-      .then((user) => {
-        if (!isCancelled) {
-          setSession({ token: storedSession.token, user });
-        }
-      })
-      .catch((error) => {
-        // Keep the saved session on network errors; clear it only when the
-        // server explicitly rejects the token.
-        if (
-          !isCancelled &&
-          (error.status === 401 || error.status === 403)
-        ) {
-          setSession(null);
-        }
-      })
-      .finally(() => {
-        if (!isCancelled) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      isCancelled = true;
-    };
+    restoreSession();
   }, []);
 
-  async function register({ name, email, password }) {
-    const data = await authService.register({
-      name,
-      email,
-      password,
-    });
+  async function login(credentials) {
+    const response = await loginUser(credentials);
 
-    setSession({ token: data.access_token, user: data.user });
-    return data.user;
+    localStorage.setItem(TOKEN_KEY, response.access_token);
+    setUser(response.user);
+
+    return response.user;
   }
 
-  async function login({ email, password }) {
-    const data = await authService.login({ email, password });
+  async function register(userData) {
+    const response = await registerUser(userData);
 
-    setSession({ token: data.access_token, user: data.user });
-    return data.user;
+    localStorage.setItem(TOKEN_KEY, response.access_token);
+    setUser(response.user);
+
+    return response.user;
   }
 
   async function logout() {
-    const token = session?.token;
+    const token = localStorage.getItem(TOKEN_KEY);
 
-    setSession(null);
-
-    if (token) {
-      try {
-        await authService.logout(token);
-      } catch {
-        // The local session is already cleared; ignore network errors.
+    try {
+      if (token) {
+        await logoutUser(token);
       }
+    } finally {
+      localStorage.removeItem(TOKEN_KEY);
+      setUser(null);
     }
   }
 
   const value = {
-    user: session?.user ?? null,
-    token: session?.token ?? null,
-    isAuthenticated: Boolean(session?.user && session?.token),
+    user,
+    isAuthenticated: Boolean(user),
     isLoading,
     login,
     register,
@@ -123,4 +93,14 @@ export function AuthProvider({ children }) {
       {children}
     </AuthContext.Provider>
   );
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+
+  if (!context) {
+    throw new Error("useAuth must be used inside AuthProvider");
+  }
+
+  return context;
 }

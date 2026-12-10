@@ -28,6 +28,43 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id
 
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
     ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 2 AND 100 AND title = trim(title)),
+    description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+    category TEXT NOT NULL DEFAULT 'personal'
+        CHECK (category IN ('personal', 'education', 'work', 'project', 'other')),
+    priority TEXT NOT NULL DEFAULT 'medium'
+        CHECK (priority IN ('low', 'medium', 'high')),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'in_progress', 'completed')),
+    due_date TEXT,
+    estimated_minutes INTEGER CHECK (
+        estimated_minutes IS NULL OR
+        (typeof(estimated_minutes) = 'integer' AND estimated_minutes BETWEEN 1 AND 1440)
+    ),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_user_created_id
+    ON tasks (user_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS subtasks (
+    id TEXT PRIMARY KEY NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 2 AND 100 AND title = trim(title)),
+    estimated_minutes INTEGER CHECK (
+        estimated_minutes IS NULL OR
+        (typeof(estimated_minutes) = 'integer' AND estimated_minutes BETWEEN 1 AND 1440)
+    ),
+    position INTEGER NOT NULL CHECK (typeof(position) = 'integer'),
+    completed_at TEXT,
+    UNIQUE (task_id, position)
+);
 """
 
 

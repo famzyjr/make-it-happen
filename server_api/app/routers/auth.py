@@ -2,13 +2,18 @@
 
 import sqlite3
 from datetime import timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel
 
 from ..config import settings
 from ..database import get_db
-from ..dependencies import bearer_scheme, get_current_user
+from ..dependencies import bearer_scheme, get_current_user, invalid_session
 from ..schemas import AuthResponse, LoginRequest, RegisterRequest, UserPublic
 from ..security import (
     create_session_token,
@@ -19,7 +24,61 @@ from ..security import (
     verify_password,
 )
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+class AuthError(BaseModel):
+    detail: str
+
+
+class AuthValidationDetail(BaseModel):
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class AuthValidationError(BaseModel):
+    detail: list[AuthValidationDetail]
+
+
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Only include known locations and messages that cannot contain input.
+                return JSONResponse(
+                    status_code=422,
+                    content={"detail": [
+                        {
+                            "loc": [
+                                part for part in error["loc"]
+                                if isinstance(part, int)
+                                or part in {"body", "name", "email", "password"}
+                            ],
+                            "msg": (
+                                error["msg"] if error["type"] in {
+                                    "missing", "string_type", "string_too_short",
+                                    "string_too_long", "email_format",
+                                    "password_uppercase", "password_digit",
+                                } else "Invalid authentication request body."
+                            ),
+                            "type": error["type"],
+                        }
+                        for error in exc.errors()
+                    ]},
+                )
+
+        return handle
+
+
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
+INVALID_BODY = {422: {"model": AuthValidationError, "description": "Invalid request with redacted field errors"}}
+INVALID_SESSION = {401: {"model": AuthError, "description": "Missing, invalid, expired or revoked session"}}
+# Complete the existing commit/rollback lifecycle before sending an auth write response.
+WriteDB = Annotated[sqlite3.Connection, Depends(get_db, scope="function")]
+# Use the same password verification work when the account lookup misses.
+UNKNOWN_ACCOUNT_PASSWORD_HASH = hash_password("")
 
 
 def _create_session(db: sqlite3.Connection, user_id: int) -> str:
@@ -50,26 +109,20 @@ def _to_user(row: sqlite3.Row) -> UserPublic:
     "/register",
     response_model=AuthResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {"model": AuthError, "description": "Email already registered"},
+        **INVALID_BODY,
+    },
 )
 def register(
     payload: RegisterRequest,
-    db: sqlite3.Connection = Depends(get_db),
+    db: WriteDB,
 ) -> AuthResponse:
-    existing_user = db.execute(
-        "SELECT id FROM users WHERE email = ?",
-        (payload.email,),
-    ).fetchone()
-
-    if existing_user is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
-        )
-
     cursor = db.execute(
         """
         INSERT INTO users (name, email, password_hash, created_at)
         VALUES (?, ?, ?, ?)
+        ON CONFLICT(email) DO NOTHING
         """,
         (
             payload.name,
@@ -78,6 +131,12 @@ def register(
             to_iso(utcnow()),
         ),
     )
+
+    if cursor.rowcount == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
 
     user_row = db.execute(
         "SELECT id, name, email, created_at FROM users WHERE id = ?",
@@ -91,10 +150,17 @@ def register(
     )
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    responses={
+        401: {"model": AuthError, "description": "Invalid email or password"},
+        **INVALID_BODY,
+    },
+)
 def login(
     payload: LoginRequest,
-    db: sqlite3.Connection = Depends(get_db),
+    db: WriteDB,
 ) -> AuthResponse:
     user_row = db.execute(
         """
@@ -105,10 +171,11 @@ def login(
         (payload.email,),
     ).fetchone()
 
-    if user_row is None or not verify_password(
-        payload.password,
-        user_row["password_hash"],
-    ):
+    stored_hash = (
+        user_row["password_hash"] if user_row is not None else UNKNOWN_ACCOUNT_PASSWORD_HASH
+    )
+    password_matches = verify_password(payload.password, stored_hash)
+    if user_row is None or not password_matches:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -123,21 +190,25 @@ def login(
     )
 
 
-@router.get("/me", response_model=UserPublic)
+@router.get("/me", response_model=UserPublic, responses=INVALID_SESSION)
 def me(current_user: UserPublic = Depends(get_current_user)) -> UserPublic:
     return current_user
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, responses=INVALID_SESSION)
 def logout(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: WriteDB,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     _: UserPublic = Depends(get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
 ) -> Response:
-    if credentials is not None:
-        db.execute(
-            "DELETE FROM sessions WHERE token_hash = ?",
-            (hash_session_token(credentials.credentials),),
-        )
+    if credentials is None:
+        raise invalid_session()
+
+    revoked = db.execute(
+        "DELETE FROM sessions WHERE token_hash = ?",
+        (hash_session_token(credentials.credentials),),
+    )
+    if revoked.rowcount == 0:
+        raise invalid_session()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
