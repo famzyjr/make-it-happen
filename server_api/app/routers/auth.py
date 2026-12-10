@@ -1,14 +1,15 @@
 """Registration, login, session, and logout endpoints."""
 
-import sqlite3
+from collections.abc import Mapping
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials
+from psycopg import Connection
 from pydantic import BaseModel
 
 from ..config import settings
@@ -76,12 +77,12 @@ router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 INVALID_BODY = {422: {"model": AuthValidationError, "description": "Invalid request with redacted field errors"}}
 INVALID_SESSION = {401: {"model": AuthError, "description": "Missing, invalid, expired or revoked session"}}
 # Complete the existing commit/rollback lifecycle before sending an auth write response.
-WriteDB = Annotated[sqlite3.Connection, Depends(get_db, scope="function")]
+WriteDB = Annotated[Connection, Depends(get_db, scope="function")]
 # Use the same password verification work when the account lookup misses.
 UNKNOWN_ACCOUNT_PASSWORD_HASH = hash_password("")
 
 
-def _create_session(db: sqlite3.Connection, user_id: int) -> str:
+def _create_session(db: Connection, user_id: int) -> str:
     token, token_hash = create_session_token()
     now = utcnow()
     expires_at = now + timedelta(days=settings.session_expire_days)
@@ -89,14 +90,14 @@ def _create_session(db: sqlite3.Connection, user_id: int) -> str:
     db.execute(
         """
         INSERT INTO sessions (token_hash, user_id, created_at, expires_at)
-        VALUES (?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s)
         """,
         (token_hash, user_id, to_iso(now), to_iso(expires_at)),
     )
     return token
 
 
-def _to_user(row: sqlite3.Row) -> UserPublic:
+def _to_user(row: Mapping[str, Any]) -> UserPublic:
     return UserPublic(
         id=row["id"],
         name=row["name"],
@@ -118,11 +119,12 @@ def register(
     payload: RegisterRequest,
     db: WriteDB,
 ) -> AuthResponse:
-    cursor = db.execute(
+    user_row = db.execute(
         """
         INSERT INTO users (name, email, password_hash, created_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(email) DO NOTHING
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (email) DO NOTHING
+        RETURNING id, name, email, created_at
         """,
         (
             payload.name,
@@ -130,18 +132,14 @@ def register(
             hash_password(payload.password),
             to_iso(utcnow()),
         ),
-    )
+    ).fetchone()
 
-    if cursor.rowcount == 0:
+    if user_row is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
 
-    user_row = db.execute(
-        "SELECT id, name, email, created_at FROM users WHERE id = ?",
-        (cursor.lastrowid,),
-    ).fetchone()
     token = _create_session(db, user_row["id"])
 
     return AuthResponse(
@@ -166,7 +164,7 @@ def login(
         """
         SELECT id, name, email, password_hash, created_at
         FROM users
-        WHERE email = ?
+        WHERE email = %s
         """,
         (payload.email,),
     ).fetchone()
@@ -205,7 +203,7 @@ def logout(
         raise invalid_session()
 
     revoked = db.execute(
-        "DELETE FROM sessions WHERE token_hash = ?",
+        "DELETE FROM sessions WHERE token_hash = %s",
         (hash_session_token(credentials.credentials),),
     )
     if revoked.rowcount == 0:

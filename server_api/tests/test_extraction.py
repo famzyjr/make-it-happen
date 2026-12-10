@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -14,6 +13,7 @@ from app.ai.limits import UsageLimiter
 from app.ai.schemas import ExtractRequest
 from app.config import settings
 from app.routers.captures import get_extraction_service, get_usage_limiter
+from db_helpers import is_idle, make_read_only, snapshot_database
 
 ENDPOINT = "/api/captures/extract"
 REQUEST = {"text": "Review the notes", "timezone": "Africa/Lagos"}
@@ -190,31 +190,23 @@ def test_expiring_bounded_rate_state():
 
 
 def test_no_database_writes_or_open_transaction_during_extraction(api, auth, fake_provider, monkeypatch, existing_tasks):
-    with database.db_session() as db:
-        before = list(db.iterdump())
+    before = snapshot_database()
     assert existing_tasks
     with database.db_session() as db:
-        assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 2
-        assert db.execute("SELECT count(*) FROM subtasks").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) AS count FROM tasks").fetchone()["count"] == 2
+        assert db.execute("SELECT count(*) AS count FROM subtasks").fetchone()["count"] == 2
     real_connect = database.connect
     active_connections = []
-    denied_writes = []
 
     def read_only_connect():
-        connection = real_connect()
-        def authorize(action, *args):
-            if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
-                denied_writes.append(action)
-                return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-        connection.set_authorizer(authorize)
+        connection = make_read_only(real_connect())
         active_connections.append(connection)
         return connection
 
     monkeypatch.setattr(database, "connect", read_only_connect)
     def assert_no_transaction():
         assert active_connections
-        assert not active_connections[-1].in_transaction
+        assert is_idle(active_connections[-1])
     fake_provider.on_call = assert_no_transaction
     fake_provider.raw = json.dumps(envelope(draft()))
     for _ in range(2):
@@ -223,9 +215,7 @@ def test_no_database_writes_or_open_transaction_during_extraction(api, auth, fak
     assert api.post(ENDPOINT, json=REQUEST, headers=auth).status_code == 502
     fake_provider.error = AIError("ai_timeout")
     assert api.post(ENDPOINT, json=REQUEST, headers=auth).status_code == 504
-    with database.db_session() as db:
-        assert list(db.iterdump()) == before
-    assert denied_writes == []
+    assert snapshot_database() == before
 
 
 def test_untrusted_source_and_sensitive_logs(api, auth, fake_provider, caplog):

@@ -1,6 +1,5 @@
 """Authenticated task CRUD routes."""
 
-import sqlite3
 from typing import Annotated
 from uuid import UUID
 
@@ -11,7 +10,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from .. import task_store
-from ..database import db_session
+from ..database import DatabaseError, db_session
 from ..dependencies import get_current_user
 from ..schemas import UserPublic
 from ..task_schemas import (
@@ -85,7 +84,7 @@ class TaskRoute(APIRoute):
                         for error in exc.errors()
                     ]},
                 )
-            except sqlite3.Error:
+            except DatabaseError:
                 return JSONResponse(status_code=500, content={"detail": "Task database operation failed."})
 
         return handle

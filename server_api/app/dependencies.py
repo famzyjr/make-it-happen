@@ -1,9 +1,8 @@
 """Shared FastAPI dependencies."""
 
-import sqlite3
-
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from psycopg import Connection
 
 from .database import get_db
 from .schemas import UserPublic
@@ -22,7 +21,7 @@ def invalid_session() -> HTTPException:
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Connection = Depends(get_db),
 ) -> UserPublic:
     """Resolve the bearer token to an active user session."""
 
@@ -35,13 +34,17 @@ def get_current_user(
         SELECT u.id, u.name, u.email, u.created_at, s.expires_at
         FROM sessions AS s
         JOIN users AS u ON u.id = s.user_id
-        WHERE s.token_hash = ?
+        WHERE s.token_hash = %s
         """,
         (token_hash,),
     ).fetchone()
 
     if row is None or parse_iso(row["expires_at"]) <= utcnow():
         raise invalid_session()
+
+    # End the read transaction before the route performs external or long-running
+    # work. The row values above are already materialized.
+    db.commit()
 
     return UserPublic(
         id=row["id"],
