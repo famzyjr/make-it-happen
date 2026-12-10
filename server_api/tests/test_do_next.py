@@ -189,6 +189,19 @@ def test_same_utc_instant_uses_the_supplied_local_calendar_date(do_next, db):
     assert client.get("/openapi.json").status_code == 200
 
 
+@pytest.mark.parametrize("now,reason", [
+    (datetime(2026, 3, 9, 3, 59, tzinfo=timezone.utc), "Due today. Medium priority."),
+    (datetime(2026, 3, 9, 4, 0, tzinfo=timezone.utc), "Overdue since 8 Mar. Medium priority."),
+])
+def test_new_york_midnight_after_daylight_saving_transition(do_next, db, now, reason):
+    task = insert_task(db, due_date="2026-03-08")
+    _, clock_state = do_next
+    clock_state["now"] = now
+    response = request_items(do_next, timezone_name="America/New_York")
+    assert ranked_ids(response) == [task]
+    assert response.json()["items"][0]["reason"] == reason
+
+
 def test_deadline_bucket_and_earliest_date_precede_priority():
     tasks = [
         TaskState(
@@ -443,7 +456,7 @@ def test_request_is_read_only_and_does_not_call_ai(do_next, db, fake_provider):
     assert fake_provider.calls == []
 
 
-def test_literal_route_precedes_future_dynamic_task_get_route(test_app):
+def test_literal_route_precedes_dynamic_task_get_route(test_app):
     registered = []
 
     def collect(routes):
@@ -466,4 +479,4 @@ def test_literal_route_precedes_future_dynamic_task_get_route(test_app):
         if path.rstrip("/").endswith("/tasks/{task_id}")
         or path.rstrip("/") == "/{task_id}"
     ]
-    assert not dynamic_indices or literal_index < min(dynamic_indices)
+    assert dynamic_indices and literal_index < min(dynamic_indices)
