@@ -58,6 +58,7 @@ Create `server_api/.env` from `server_api/.env.example`:
 ```env
 APP_NAME=server_api
 ENVIRONMENT=development
+API_PREFIX=/api
 CORS_ORIGINS=http://localhost:5173
 DATABASE_PATH=data/app.db
 SESSION_EXPIRE_DAYS=7
@@ -67,15 +68,47 @@ SESSION_EXPIRE_DAYS=7
 | --- | --- | --- |
 | `APP_NAME` | `server_api` | Name shown in the API docs |
 | `ENVIRONMENT` | `development` | Environment label returned by `/health` |
+| `API_PREFIX` | `/api` | Prefix for authentication and domain routes |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
 | `DATABASE_PATH` | `data/app.db` | SQLite file; relative paths resolve from `server_api/` |
-| `SESSION_EXPIRE_DAYS` | `7` | Login session lifetime in days |
+| `SESSION_EXPIRE_DAYS` | `7` | Lifetime in days for newly issued sessions |
 
-Use a comma-separated list for multiple origins:
+For local development, set `CORS_ORIGINS=http://localhost:5173`. To allow
+multiple frontend deployments, list each browser origin explicitly.
 
 ```env
-CORS_ORIGINS=http://localhost:5173,https://your-frontend.com
+CORS_ORIGINS=http://localhost:5173,https://your-frontend.vercel.app
 ```
+
+Use each browser's serialized origin: HTTP or HTTPS, a host and its optional
+port. Surrounding whitespace and trailing slashes are stripped. Wildcards,
+paths, queries, fragments and user information are rejected at startup. An empty
+setting allows no cross-origin browsers. Origin matching includes the scheme
+and port. Restart the API after changing its environment.
+
+For the production Railway service, mount persistent storage at `/data` and run
+a single backend instance. Replace the example Vercel origin below with the
+actual frontend origin.
+
+```env
+ENVIRONMENT=production
+API_PREFIX=/api
+CORS_ORIGINS=https://your-frontend.vercel.app
+DATABASE_PATH=/data/make_it_happen.db
+SESSION_EXPIRE_DAYS=7
+```
+
+Set the frontend's build-time `VITE_API_URL` to `http://localhost:8000`
+locally or to the public HTTPS Railway base URL in production. Use the base
+without a trailing slash or `/api`; the client service paths already supply
+`/api`. Rebuild the frontend after changing this setting.
+
+The API answers browser `OPTIONS` preflights without a session. The browser
+must receive its exact origin in `Access-Control-Allow-Origin` and permission
+for the requested method and headers, including `Authorization` and
+`Content-Type` when requested. The browser can also read AI rate-limit
+`Retry-After` headers from allowed origins. Actual protected requests need a
+valid bearer session.
 
 ## API endpoints
 
@@ -91,6 +124,13 @@ All auth routes are prefixed with `/api`.
 | `POST` | `/api/auth/logout` | Bearer | Revoke the current session |
 
 ### Register
+
+Submit a name of 2–60 characters after trimming, a valid email of at most 254
+characters after trimming and lowercasing, and a password of 8–128 characters
+with at least one ASCII uppercase letter and one ASCII digit. Password whitespace
+is preserved. An existing normalized email returns `409`, including when
+two registrations arrive concurrently. The account and initial session are
+committed together before the API returns `201`.
 
 ```http
 POST /api/auth/register
@@ -130,7 +170,10 @@ Content-Type: application/json
 }
 ```
 
-Response `200` uses the same shape as register.
+Response `200` uses the same shape as register and starts a separate session.
+Login accepts a submitted email of 3–254 characters, then trims and lowercases
+it. The password can be 1–128 characters and keeps its original whitespace.
+Wrong passwords and unknown accounts both return `401` with the same error.
 
 ### Current user
 
@@ -139,6 +182,12 @@ GET /api/auth/me
 Authorization: Bearer <access_token>
 ```
 
+Response `200` contains the public user object (`id`, `name`, `email`,
+`created_at`). This request can verify a restored session. Send the opaque
+token as a bearer credential on protected requests. The API rejects a token at
+its expiration timestamp and afterward. Expired session rows are retained in
+SQLite. Physical cleanup is deferred.
+
 ### Logout
 
 ```http
@@ -146,18 +195,21 @@ POST /api/auth/logout
 Authorization: Bearer <access_token>
 ```
 
-Returns `204 No Content`. The token is invalid immediately afterward.
+Returns an empty `204 No Content` after the session revocation commits.
+Requests using the revoked token then receive `401`, including repeated
+logout. Other sessions remain valid.
 
 ### Errors
 
 | Status | Meaning |
 | --- | --- |
-| `401` | Missing, invalid, or expired session; wrong login credentials |
+| `401` | Missing, invalid, expired or revoked session, or invalid credentials |
 | `409` | Email already registered |
-| `422` | Request validation failed (name, email, or password rules) |
+| `422` | Invalid registration or login request |
 
-Password rules match the frontend: at least 8 characters, one uppercase letter,
-and one number.
+Authentication validation errors return a `detail` array with field
+locations, messages and error types (`loc`, `msg`, `type`). Submitted
+values and request bodies are omitted, including for malformed JSON.
 
 ## Database
 
@@ -987,8 +1039,8 @@ independent.
   subtask endpoints below for an existing task.
 - **#15 Do-Next and Progress.** Compute task progress from saved parent status
   and step completion timestamps. Show completed steps out of total, with no
-  percentage for an empty step list. Recommendations depend on #7. Refresh
-  them after mutations and local-day changes when that endpoint is available.
+  percentage for an empty step list. Refresh [Do-Next recommendations](#do-next-recommendations-issue-7)
+  after mutations and local-day changes.
 
 Server state is authoritative. New accounts begin with an empty task list.
 Keep existing unscoped localStorage tasks out of automatic uploads. Clear
@@ -996,15 +1048,6 @@ account-specific state at logout or account switch and discard late responses
 from the previous session. After an uncertain mutation, refresh using list or
 detail and reconcile server state before another write. A repeated POST can
 create a duplicate, so avoid automatic retry after an unknown outcome.
-
-### Backend integration
-
-- **#7 Do-Next.** Reuse `task_store.list_tasks` for an owner-scoped snapshot of
-  tasks with ordered subtasks. Use the canonical date, UTC timestamp and
-  completion fields. Register the literal `GET /api/tasks/do-next` in
-  `app/main.py` before the task CRUD router and test dispatch through the
-  assembled app. `POST /api/tasks/breakdown` is already registered ahead of
-  the dynamic routes.
 
 ## Confirmed subtask persistence (issue #6)
 
@@ -1095,8 +1138,103 @@ returns this canonical parent.
   can create duplicate steps.
 - **#15 Progress and Do-Next.** Count saved steps with a non-null `completed_at`
   and display the completed count against the total. Omit the step percentage
-  for zero steps. Use the parent status for explicit task completion. Once #7
-  is available, refresh recommendations after successful task or step mutations
-  and local-day changes. Verify that the assembled app dispatches the literal
-  `GET /api/tasks/do-next` ahead of the dynamic task detail route and selects the
-  lowest-position incomplete step even when steps have been deleted.
+  for zero steps. Use the parent status for explicit task completion. Refresh
+  [Do-Next recommendations](#do-next-recommendations-issue-7) after successful
+  task or step mutations and local-day changes.
+
+## Do-Next recommendations (issue #7)
+
+`GET /api/tasks/do-next?timezone=Africa%2FLagos` returns up to three live
+recommendations for the authenticated account. Send the existing session as
+`Authorization: Bearer <token>` and provide the required `timezone` query
+parameter as a valid IANA timezone identifier (for example `Africa/Lagos`,
+`UTC`, or `America/New_York`). The server clock is converted to that timezone
+once per request to determine the local calendar date; deadlines remain
+calendar dates and are not converted to UTC timestamps.
+
+Example request:
+
+```http
+GET /api/tasks/do-next?timezone=Africa%2FLagos
+Authorization: Bearer <access_token>
+```
+
+Example successful response with an incomplete subtask:
+
+```json
+{
+  "items": [
+    {
+      "task_id": "338075ba-5075-4751-b869-633c279dd682",
+      "title": "Prepare showcase",
+      "reason": "Due today. High priority.",
+      "next_subtask": {
+        "id": "ab63fdec-464d-4512-8ddf-a29a32b22cdb",
+        "title": "Draft the outline",
+        "estimated_minutes": 15
+      }
+    }
+  ]
+}
+```
+
+A task with no subtasks, or only completed subtasks, has `"next_subtask": null`.
+An unknown estimate remains `null`; the endpoint does not invent one. If the
+user has no unfinished tasks, the response is `{"items": []}`. Completed parent
+tasks are excluded even if they contain incomplete subtasks. Completing all
+subtasks does not complete the parent.
+
+### Ranking and explanation
+
+The endpoint sorts lexicographically in this exact precedence:
+
+1. Deadline category: overdue, due today, future deadline, then undated.
+2. Earliest due date within dated categories.
+3. Priority: high, medium, low.
+4. Existing progress: `in_progress` parent status or at least one completed
+   subtask; these count equally. Merely having subtasks does not count as
+   progress.
+5. Oldest `created_at`, compared as a UTC instant.
+6. Ascending task ID.
+
+Thus a future deadline ranks ahead of an undated high-priority task. The first
+three ranked tasks are returned in backend order. Each `reason` is generated
+from those same deadline, priority and progress fields (for example, `Overdue
+since 7 Dec. Low priority.` or `No deadline. High priority. Already started.`).
+The optional `next_subtask` is the incomplete subtask with the lowest stored
+position, even when positions have gaps; completed subtasks are skipped.
+
+The endpoint is read-only: it does not update task/subtask state, write
+recommendations, or invoke Gemini/AI accounting.
+
+### Errors
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Recommendations returned, including an empty `items` list. |
+| `401` | Missing, invalid, expired, or revoked bearer session. |
+| `422` | Missing or invalid IANA `timezone` query parameter. |
+| `500` | Unexpected storage/internal retrieval failure; internal details are not returned. |
+
+### Frontend integration handoff (FE-05, issue #15)
+
+- Obtain the browser's IANA timezone with
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`, URL-encode it as a query
+  parameter, and send the existing bearer session.
+- Render recommendations in the order returned by the backend; show each
+  server-provided `reason` and the returned first incomplete subtask when it is
+  non-null. Show `estimated_minutes` only when non-null; do not invent a
+  duration.
+- Handle loading, failure/retry, and empty states. Refresh after successful
+  task or subtask mutations and when the local calendar day changes.
+- Clear stale recommendation state when the authenticated account changes.
+  Use persisted task/subtask data for progress displays rather than deriving
+  progress from recommendation payloads. Discard in-flight responses from the
+  previous account after a session change.
+
+### Deployment verification
+
+The pinned `tzdata` dependency supplies IANA timezones when the operating system
+has no timezone database. For issue #17, verify that the Railway runtime installs
+the backend requirements and that an authenticated Do-Next request with
+`Africa/Lagos` succeeds in the deployed environment.
