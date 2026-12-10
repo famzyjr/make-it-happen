@@ -1,13 +1,22 @@
+
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
 
-// The base URL must not end with a slash because service paths start with one.
+// Use localhost only during local development.
+// Production must have VITE_API_URL configured in Vercel.
 const API_BASE_URL = (
-  import.meta.env.VITE_API_URL || DEFAULT_API_BASE_URL
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? DEFAULT_API_BASE_URL : "")
 ).replace(/\/+$/, "");
 
 export const TOKEN_KEY = "make-it-happen-token";
 
 export async function apiRequest(endpoint, options = {}) {
+  if (!API_BASE_URL) {
+    throw new Error(
+      "Backend API URL is not configured. Please contact the administrator."
+    );
+  }
+
   const token = options.token ?? localStorage.getItem(TOKEN_KEY);
 
   const headers = {
@@ -35,11 +44,7 @@ export async function apiRequest(endpoint, options = {}) {
     );
   }
 
-  // Logout returns 204, which has no response body.
   if (response.status === 204) {
-    if (!response.ok) {
-      throw new Error("Request failed.");
-    }
     return null;
   }
 
