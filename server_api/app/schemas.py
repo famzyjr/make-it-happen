@@ -3,10 +3,15 @@
 import re
 
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 UPPERCASE_PATTERN = re.compile(r"[A-Z]")
 NUMBER_PATTERN = re.compile(r"[0-9]")
+
+
+def normalize_email(value: str) -> str:
+    return value.strip().lower()
 
 
 class UserPublic(BaseModel):
@@ -21,29 +26,30 @@ class RegisterRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
 
-    @field_validator("name")
+    @field_validator("name", mode="before")
     @classmethod
-    def validate_name(cls, value: str) -> str:
-        name = value.strip()
-        if len(name) < 2:
-            raise ValueError("Name must have at least 2 characters")
-        return name
+    def trim_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_registration_email(cls, value: object) -> object:
+        return normalize_email(value) if isinstance(value, str) else value
 
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str) -> str:
-        email = value.strip().lower()
-        if not EMAIL_PATTERN.match(email):
-            raise ValueError("Enter a valid email address")
-        return email
+        if not EMAIL_PATTERN.fullmatch(value):
+            raise PydanticCustomError("email_format", "Enter a valid email address")
+        return value
 
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
         if not UPPERCASE_PATTERN.search(value):
-            raise ValueError("Password must include at least one uppercase letter")
+            raise PydanticCustomError("password_uppercase", "Password must include at least one uppercase letter")
         if not NUMBER_PATTERN.search(value):
-            raise ValueError("Password must include at least one number")
+            raise PydanticCustomError("password_digit", "Password must include at least one number")
         return value
 
 
@@ -53,8 +59,8 @@ class LoginRequest(BaseModel):
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: str) -> str:
-        return value.strip().lower()
+    def normalize_login_email(cls, value: str) -> str:
+        return normalize_email(value)
 
 
 class AuthResponse(BaseModel):
