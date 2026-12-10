@@ -820,27 +820,24 @@ retains a sanitized FastAPI-style `detail` list and `code: "invalid_request"`:
 | 503 | `ai_not_configured`, `ai_unavailable`, `ai_upstream_quota` | Keep the user's input; explain temporary/manual fallback. |
 | 504 | `ai_timeout` | Keep the user's input; offer manual entry and retry. |
 
-No `404` is expected from breakdown because no persisted parent lookup occurs.
-The response has no task/subtask IDs or provider metadata. This checkout currently
-contains only the breakdown task route; task creation and subtask append APIs are
-separate backend dependencies (BE-03 #5 and BE-04 #6), not implemented by issue #9.
+Breakdown performs no parent lookup. Its response contains suggestions and
+warnings. Use the task-create or subtask-append endpoint to save confirmed steps.
 
 ### Frontend handoff for issue #14
 
 **New task:** collect the title, optional description and date; call
 `POST /api/tasks/breakdown` before saving; show the returned suggestions in editable
 review state; let the user accept, edit, or discard them; then send only confirmed
-steps with the separate task-create request. Do not create a task or steps when the
-user discards suggestions. The create API is expected to accept the parent task and
-confirmed `subtasks` atomically (BE-03 #5).
+steps with the separate task-create request. The create API saves the parent task
+and confirmed `subtasks` atomically (BE-03 #5).
 
 **Existing task:** first load the owned task and its current subtasks; send the
 current parent title, description/date and the exact existing subtask titles to
 `POST /api/tasks/breakdown`; show new suggestions separately so existing steps are
 never replaced; let the user accept, edit, or discard; save confirmed additions
-through the task's separate subtask-append API (BE-04 #6). Re-read the task when
-needed to reconcile a persistence result; the breakdown endpoint itself performs
-no writes.
+through `POST /api/tasks/{task_id}/subtasks` and replace the task in client state
+with the returned canonical parent. Discarding suggestions leaves the task as it
+was. See [capacity conflicts and uncertain writes](#frontend-handoff-for-issues-14-and-15).
 
 For both flows, preserve entered data during loading and failures, disable repeat
 submission while a request is pending, and permit manual step entry. Handle `401`,
@@ -986,8 +983,8 @@ independent.
   warnings, unconfirmed drafts and raw capture content out of task writes.
 - **#14 AI Task Breakdown.** Use `POST /api/tasks/breakdown` to generate
   suggestions and let users edit, discard or add steps manually. Include the
-  confirmed steps in the new task POST for atomic creation. Appending steps
-  to an existing task depends on #6.
+  confirmed steps in the new task POST for atomic creation. Use the nested
+  subtask endpoints below for an existing task.
 - **#15 Do-Next and Progress.** Compute task progress from saved parent status
   and step completion timestamps. Show completed steps out of total, with no
   percentage for an empty step list. Recommendations depend on #7. Refresh
@@ -1002,17 +999,104 @@ create a duplicate, so avoid automatic retry after an unknown outcome.
 
 ### Backend integration
 
-- **#6 Subtask mutations.** Reuse `task_store.get_task` for canonical owner-scoped
-  readback and `SubtaskCreate` and `MAX_SUBTASKS` from `task_schemas.py`. Scope
-  each child write by both parent and owner. Use the existing connection and
-  transaction helpers with transaction finalization before sending success.
-  Take a write lock before checking append capacity and selecting positions.
-  Append after the greatest position, allow gaps after deletion, and bump the
-  parent `updated_at` when mutating a child. Preserve the independent
-  completion timestamps and use the shared UTC time helpers.
 - **#7 Do-Next.** Reuse `task_store.list_tasks` for an owner-scoped snapshot of
   tasks with ordered subtasks. Use the canonical date, UTC timestamp and
   completion fields. Register the literal `GET /api/tasks/do-next` in
   `app/main.py` before the task CRUD router and test dispatch through the
   assembled app. `POST /api/tasks/breakdown` is already registered ahead of
   the dynamic routes.
+
+## Confirmed subtask persistence (issue #6)
+
+Send `Authorization: Bearer <session>` with each request. Both path parameters are
+UUIDs. Each success returns the complete canonical parent `Task`, including its
+subtasks in ascending position order. See `/docs` and `/openapi.json` for schemas.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `POST /api/tasks/{task_id}/subtasks` | `{"subtasks":[{"title":"Rehearse the walkthrough","estimated_minutes":20}]}` | `201 Task` with all steps |
+| `PATCH /api/tasks/{task_id}/subtasks/{subtask_id}` | `{"title":"Rehearse on a phone","estimated_minutes":null,"completed":true}` | `200 Task` with the edited step |
+| `DELETE /api/tasks/{task_id}/subtasks/{subtask_id}` | No body | `200 Task` with the remaining steps |
+
+Append accepts one to eight confirmed steps of the same shape as task creation.
+Manual steps and reviewed AI suggestions use the same endpoint. Trimmed titles
+must be 2–100 characters. Estimates may be omitted, null or JSON integers from
+1 to 1,440. A PATCH requires at least one of `title`, `estimated_minutes`, and
+`completed`. Omitted fields retain their values. Use null to clear an estimate.
+`completed` accepts only JSON true or false. IDs, ownership, positions, timestamps
+and parent fields are read-only. Requests with unknown fields are rejected.
+
+SQLite acquires its write lock before checking ownership, capacity and positions.
+The maximum is eight stored steps per task. If a valid batch fits, all its steps
+are inserted in input order after the highest occupied position, starting at
+zero for an empty list. Existing positions survive deletion, so gaps and values
+above seven are valid. Capacity depends on the number of stored steps.
+
+Appended steps begin incomplete. The first `{"completed":true}` records a UTC
+`completed_at`. Repeating completion or editing a completed step preserves that
+timestamp. `{"completed":false}` clears it. Completing a reopened step records a
+new timestamp. Parent completion and estimates stay independent of step changes.
+Deleting the last step leaves the parent with `"subtasks":[]`.
+
+Each accepted mutation refreshes the parent's UTC `updated_at`, including
+repeated completion and reopening requests. The subtask write, timestamp update
+and canonical readback share a transaction that commits before success is sent.
+Rejected mutations and failed transactions leave the stored state intact.
+
+For example, a successful PATCH completing a step while clearing its estimate
+returns this canonical parent.
+
+```json
+{
+  "id": "338075ba-5075-4751-b869-633c279dd682",
+  "title": "Prepare showcase",
+  "description": "",
+  "category": "work",
+  "priority": "medium",
+  "status": "pending",
+  "due_date": "2026-12-11",
+  "estimated_minutes": null,
+  "created_at": "2026-12-10T08:00:00Z",
+  "updated_at": "2026-12-10T08:15:00Z",
+  "completed_at": null,
+  "subtasks": [
+    {
+      "id": "ab63fdec-464d-4512-8ddf-a29a32b22cdb",
+      "title": "Rehearse on a phone",
+      "estimated_minutes": null,
+      "position": 0,
+      "completed_at": "2026-12-10T08:15:00Z"
+    }
+  ]
+}
+```
+
+| Error | Response |
+| --- | --- |
+| `401` | `{"detail":"Invalid or expired session"}` and `WWW-Authenticate: Bearer` for missing, invalid, expired or revoked sessions. |
+| `404` | Append returns `{"detail":"Task not found."}` for absent or foreign parents. PATCH and DELETE return `{"detail":"Task or subtask not found."}` for absent or foreign records or an incorrect parent-child pairing. |
+| `409` | `{"detail":"A task can have at most 8 subtasks.","code":"subtask_capacity_exceeded"}` when a valid append batch exceeds remaining capacity. The entire batch is rejected and the parent's timestamp stays unchanged. |
+| `422` | Invalid UUID, JSON or fields, including empty appends, appends with more than eight entries and empty PATCH bodies. The safe `detail` array contains `loc`, `msg` and `type`. |
+| `500` | SQLite operation failed. Returns `{"detail":"Task database operation failed."}`. |
+
+### Frontend handoff for issues #14 and #15
+
+- **#14 Review and manage steps.** Load the parent and pass its step titles in
+  `existing_subtasks` to the breakdown endpoint. Keep suggestions editable and
+  discardable until confirmation. Append only the selections the user confirms.
+  Replace the task in client state from the full response after any successful
+  append, edit, completion, reopening or deletion.
+- **Capacity conflicts.** On `409`, retain unsaved suggestions, refetch the parent,
+  recalculate available slots and let the user select which suggestions to save.
+  A breakdown response reflects the titles supplied at generation time. The append
+  transaction enforces capacity at save time.
+- **Uncertain writes.** After a lost append response, preserve the draft and refetch
+  the parent to reconcile saved steps before the user retries. Automatic replay
+  can create duplicate steps.
+- **#15 Progress and Do-Next.** Count saved steps with a non-null `completed_at`
+  and display the completed count against the total. Omit the step percentage
+  for zero steps. Use the parent status for explicit task completion. Once #7
+  is available, refresh recommendations after successful task or step mutations
+  and local-day changes. Verify that the assembled app dispatches the literal
+  `GET /api/tasks/do-next` ahead of the dynamic task detail route and selects the
+  lowest-position incomplete step even when steps have been deleted.

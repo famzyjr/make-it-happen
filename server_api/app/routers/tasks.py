@@ -14,7 +14,18 @@ from .. import task_store
 from ..database import db_session
 from ..dependencies import get_current_user
 from ..schemas import UserPublic
-from ..task_schemas import SubtaskCreate, Task, TaskChanges, TaskCreate, TaskList, TaskPatch
+from ..task_schemas import (
+    MAX_SUBTASKS,
+    SubtaskAppend,
+    SubtaskChanges,
+    SubtaskCreate,
+    SubtaskPatch,
+    Task,
+    TaskChanges,
+    TaskCreate,
+    TaskList,
+    TaskPatch,
+)
 
 
 class TaskValidationDetail(BaseModel):
@@ -31,11 +42,22 @@ class TaskError(BaseModel):
     detail: str
 
 
+class SubtaskCapacityError(TaskError):
+    code: str
+
+
+CAPACITY_ERROR = SubtaskCapacityError(
+    detail=f"A task can have at most {MAX_SUBTASKS} subtasks.",
+    code="subtask_capacity_exceeded",
+)
+
+
 VALIDATION_FIELDS = (
-    {"body", "path", "task_id"}
+    {"body", "path", "task_id", "subtask_id"}
     | TaskCreate.model_fields.keys()
     | TaskChanges.__annotations__.keys()
     | SubtaskCreate.model_fields.keys()
+    | SubtaskChanges.__annotations__.keys()
 )
 
 
@@ -80,6 +102,7 @@ router = APIRouter(
 )
 VALIDATION = {422: {"model": TaskValidationResponse, "description": "Invalid request"}}
 TASK_BY_ID = {404: {"model": TaskError, "description": "Task not found"}, **VALIDATION}
+SUBTASK_BY_ID = {404: {"model": TaskError, "description": "Task or subtask not found"}, **VALIDATION}
 
 CurrentUser = Annotated[UserPublic, Depends(get_current_user)]
 
@@ -87,6 +110,12 @@ CurrentUser = Annotated[UserPublic, Depends(get_current_user)]
 def require_task(task: Task | None) -> Task:
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
+def require_subtask_parent(task: Task | None) -> Task:
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task or subtask not found.")
     return task
 
 
@@ -139,3 +168,75 @@ def delete_task(task_id: UUID, current_user: CurrentUser) -> Response:
         if not task_store.delete_task(db, current_user.id, str(task_id)):
             raise HTTPException(status_code=404, detail="Task not found.")
     return Response(status_code=204)
+
+
+@router.post(
+    "/{task_id}/subtasks",
+    status_code=201,
+    response_model=Task,
+    responses={
+        **TASK_BY_ID,
+        409: {
+            "model": SubtaskCapacityError,
+            "description": "The batch exceeds remaining capacity. No subtasks were added.",
+            "content": {"application/json": {"example": CAPACITY_ERROR.model_dump()}},
+        },
+    },
+    summary="Append confirmed steps to a task",
+)
+def append_subtasks(
+    task_id: UUID,
+    payload: Annotated[SubtaskAppend, Body(examples=[{
+        "subtasks": [{"title": "Rehearse the walkthrough", "estimated_minutes": 20}],
+    }])],
+    current_user: CurrentUser,
+) -> Task | JSONResponse:
+    """Save one to eight confirmed steps as a single batch, up to eight total.
+
+    New steps start incomplete after the greatest occupied position, in input order.
+    A successful append refreshes parent updated_at and returns the full ordered task.
+    """
+    try:
+        with db_session() as db:
+            return require_task(task_store.append_subtasks(db, current_user.id, str(task_id), payload.subtasks))
+    except task_store.SubtaskCapacityExceeded:
+        return JSONResponse(status_code=409, content=CAPACITY_ERROR.model_dump())
+
+
+@router.patch(
+    "/{task_id}/subtasks/{subtask_id}",
+    responses=SUBTASK_BY_ID,
+    summary="Edit, complete or reopen a step",
+)
+def update_subtask(
+    task_id: UUID,
+    subtask_id: UUID,
+    payload: Annotated[SubtaskPatch, Body(examples=[
+        {"title": "Rehearse on a phone", "estimated_minutes": 10, "completed": True},
+        {"estimated_minutes": None},
+        {"completed": False},
+    ])],
+    current_user: CurrentUser,
+) -> Task:
+    """Update only supplied fields and refresh parent updated_at.
+
+    Null clears the estimate. True records completion in UTC if incomplete.
+    False clears completion. Parent completion is independent.
+    """
+    with db_session() as db:
+        return require_subtask_parent(
+            task_store.update_subtask(db, current_user.id, str(task_id), str(subtask_id), payload),
+        )
+
+
+@router.delete(
+    "/{task_id}/subtasks/{subtask_id}",
+    responses=SUBTASK_BY_ID,
+    summary="Delete a step and return its task",
+)
+def delete_subtask(task_id: UUID, subtask_id: UUID, current_user: CurrentUser) -> Task:
+    """Remove one step, preserve other positions and refresh parent updated_at."""
+    with db_session() as db:
+        return require_subtask_parent(
+            task_store.delete_subtask(db, current_user.id, str(task_id), str(subtask_id)),
+        )
