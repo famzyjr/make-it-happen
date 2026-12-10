@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from io import BytesIO
 import json
 from random import Random
-import sqlite3
 from struct import pack
 from threading import Event
 from zlib import crc32
@@ -24,6 +23,7 @@ from app.ai.images import MAX_UPLOAD_BYTES, normalize_image
 from app.ai.limits import UsageLimiter
 from app.ai.schemas import ExtractionResponse
 from app.routers.captures import get_extraction_service, get_usage_limiter
+from db_helpers import is_idle, make_read_only, snapshot_database
 
 ENDPOINT = "/api/captures/extract-file"
 TEXT_ENDPOINT = "/api/captures/extract"
@@ -533,28 +533,18 @@ def test_quota_is_checked_before_accepting_body(api, auth, fake_provider, png):
 
 def test_persistence_boundary_during_all_image_outcomes(api, auth, fake_provider, png, existing_tasks, monkeypatch):
     assert existing_tasks
-    with database.db_session() as db:
-        before = list(db.iterdump())
+    before = snapshot_database()
     real_connect = database.connect
     opened = []
-    attempted_writes = []
 
     def tracked_connect():
-        connection = real_connect()
-
-        def authorize(action, *args):
-            if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
-                attempted_writes.append(action)
-                return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-
-        connection.set_authorizer(authorize)
+        connection = make_read_only(real_connect())
         opened.append(connection)
         return connection
 
     def verify_idle_connection():
         assert opened
-        assert not opened[-1].in_transaction
+        assert is_idle(opened[-1])
 
     monkeypatch.setattr(database, "connect", tracked_connect)
     fake_provider.on_call = verify_idle_connection
@@ -567,9 +557,7 @@ def test_persistence_boundary_during_all_image_outcomes(api, auth, fake_provider
     fake_provider.error = AIError("ai_timeout")
     assert post(api, auth, png).status_code == 504
     assert len(fake_provider.calls) == 4
-    assert not attempted_writes
-    with database.db_session() as db:
-        assert list(db.iterdump()) == before
+    assert snapshot_database() == before
 
 
 def test_openapi_request_auth_response_and_error_examples(api):

@@ -7,7 +7,7 @@ applications:
 | Folder | Application | Stack |
 | --- | --- | --- |
 | [`client/`](./client) | React frontend | React 19, Vite, Tailwind CSS 4, React Router |
-| [`server_api/`](./server_api) | FastAPI backend | FastAPI, Pydantic, SQLite |
+| [`server_api/`](./server_api) | FastAPI backend | FastAPI, Pydantic, PostgreSQL |
 
 The frontend and backend are deployed and run separately. During local
 development the frontend talks to the API at `http://localhost:8000`.
@@ -38,7 +38,7 @@ make-it-happen/
 │   ├── app/
 │   │   ├── routers/        # API routes
 │   │   ├── config.py       # Environment settings
-│   │   ├── database.py     # SQLite setup
+│   │   ├── database.py     # PostgreSQL setup
 │   │   ├── dependencies.py # Auth dependency
 │   │   ├── main.py         # App entry point
 │   │   ├── schemas.py      # Request/response models
@@ -51,8 +51,18 @@ make-it-happen/
 
 ## Quick start
 
-You need **Node.js 22.12+** and **Python 3.11+** installed. Node 20 works for
-most of the frontend but some Vite tooling reports an engine warning.
+You need **Node.js 22.12+**, **Python 3.11+**, and a **PostgreSQL 14+** database.
+Node 20 works for most of the frontend but some Vite tooling reports an engine
+warning.
+
+### 0. Start PostgreSQL
+
+Either use a local PostgreSQL server or run one with Docker:
+
+```bash
+docker run --name make-it-happen-db -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=make_it_happen -p 5432:5432 -d postgres:16
+```
 
 ### 1. Start the backend
 
@@ -69,11 +79,12 @@ venv\Scripts\activate
 
 pip install -r requirements.txt
 cp .env.example .env          # Windows: copy .env.example .env
+# Edit .env and set DATABASE_URL to your PostgreSQL connection string.
 uvicorn app.main:app --reload --port 8000
 ```
 
-The API is available at `http://localhost:8000` and the docs at
-`http://localhost:8000/docs`.
+Tables are created automatically on startup. The API is available at
+`http://localhost:8000` and the docs at `http://localhost:8000/docs`.
 
 ### 2. Start the frontend
 
@@ -97,8 +108,10 @@ Open `http://localhost:5173`, then create an account or sign in.
    `POST /api/auth/register`.
 2. The login form posts the email and password to `POST /api/auth/login`.
 3. The API returns a bearer token and the public user record.
-4. The frontend stores both in `localStorage` under `make-it-happen-auth`.
-5. On refresh, the frontend calls `GET /api/auth/me` to validate the token.
+4. The frontend stores the bearer token in `localStorage` under
+   `make-it-happen-token`.
+5. On refresh, the frontend calls `GET /api/auth/me` to restore the user and
+   validate the token.
 6. Protected routes redirect unauthenticated visitors to `/login`.
 7. Signing out revokes the session on the server and clears local storage.
 
@@ -121,7 +134,7 @@ tokens never sit in the database.
 | `APP_NAME` | `server_api` | Name shown in the API docs |
 | `ENVIRONMENT` | `development` | Environment label |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
-| `DATABASE_PATH` | `data/app.db` | SQLite file, relative to `server_api/` |
+| `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/make_it_happen` | PostgreSQL connection string |
 | `SESSION_EXPIRE_DAYS` | `7` | Session lifetime in days |
 
 Never commit real `.env` files. The repository ignores them and keeps the
@@ -151,12 +164,13 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000  # Network-accessible
 
 - Deploy `client/` to Vercel, Netlify, or any static host. The included
   `client/vercel.json` rewrites all routes to `index.html` for React Router.
-- Deploy `server_api/` to a Python host such as Render, Railway, Fly.io, or a
-  VPS. Start it with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+- Deploy `server_api/` to Render with the included `render.yaml` blueprint. It
+  creates a Python web service and a Render PostgreSQL database. Start command:
+  `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
 - Set `VITE_API_URL` to the public API URL in the frontend build environment.
 - Add the deployed frontend origin to `CORS_ORIGINS` on the backend.
-- Use a persistent disk for the SQLite database, or replace SQLite with a
-  managed database before running multiple API instances.
+- Use a managed PostgreSQL database (Render PostgreSQL, Neon, Supabase, etc.).
+  Do not rely on a local database file on an ephemeral host.
 
 ## Troubleshooting
 
@@ -167,8 +181,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000  # Network-accessible
 protocol and port, without a trailing slash) to `CORS_ORIGINS` and restart the
 API.
 
-**Login says "Invalid email or password".** Accounts are stored in the SQLite
-database. If you deleted `server_api/data/app.db`, register again.
+**Login says "Invalid email or password".** Accounts are stored in PostgreSQL.
+If the database was reset or recreated, register again.
 
 **Port already in use.** Run the API on another port with
 `uvicorn app.main:app --reload --port 8001` and set

@@ -1,15 +1,41 @@
-"""Shared schema/AI fixtures: disposable DBs, isolated settings and no live network."""
+"""Shared schema/AI fixtures: disposable PostgreSQL state, isolated settings, no network."""
 
 import json
 import os
 import socket
 from datetime import datetime, timezone
-from unittest.mock import patch
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest.mock import patch
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
+
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql://postgres:postgres@localhost:5432/make_it_happen_test",
+)
+TRIGGER_FUNCTIONS = (
+    "fail_insert_test",
+    "fail_commit_test",
+    "fail_later_step",
+    "fail_parent_refresh",
+    "defer_bad_child",
+    "defer_bad_append",
+)
+
+
+def drop_all(connection) -> None:
+    """Remove every user object so each test starts from an empty database."""
+    for row in connection.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+    ).fetchall():
+        connection.execute(f'DROP TABLE IF EXISTS "{row["tablename"]}" CASCADE')
+    for function in TRIGGER_FUNCTIONS:
+        connection.execute(f"DROP FUNCTION IF EXISTS {function}() CASCADE")
+
 
 # Configuration must be deterministic before the assembled application imports.
 # Do not even read the developer's .env or environment credentials.
@@ -49,6 +75,25 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", forbidden)
 
 
+@pytest.fixture(autouse=True)
+def clean_database(test_settings):
+    _cleanup()
+    try:
+        yield
+    finally:
+        _cleanup()
+
+
+def _cleanup() -> None:
+    """Reset state without going through a possibly monkeypatched ``database.connect``."""
+    connection = psycopg.connect(database.settings.database_url, row_factory=dict_row)
+    try:
+        drop_all(connection)
+        connection.commit()
+    finally:
+        connection.close()
+
+
 @pytest.fixture
 def fake_provider():
     return FakeProvider()
@@ -60,19 +105,27 @@ def api(test_app, initialized_database, fake_provider):
     with database.db_session() as db:
         for user_id in (1, 2):
             db.execute(
-                "INSERT INTO users VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO users (id, name, email, password_hash, created_at) "
+                "VALUES (%s, %s, %s, %s, %s)",
                 (user_id, f"Synthetic {user_id}", f"user{user_id}@example.test",
                  "synthetic-unused-hash", "2026-12-01T00:00:00+00:00"),
             )
             db.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?, ?)",
+                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) "
+                "VALUES (%s, %s, %s, %s)",
                 (hash_session_token(f"synthetic-token-{user_id}"), user_id,
                  "2026-12-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00"),
             )
         db.execute(
-            "INSERT INTO sessions VALUES (?, ?, ?, ?)",
+            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) "
+            "VALUES (%s, %s, %s, %s)",
             (hash_session_token("expired-token"), 1,
              "2000-01-01T00:00:00+00:00", "2000-01-02T00:00:00+00:00"),
+        )
+        # Keep the identity sequence ahead of the explicitly seeded accounts.
+        db.execute(
+            "SELECT setval(pg_get_serial_sequence('users', 'id'), "
+            "(SELECT MAX(id) FROM users))"
         )
     service = ExtractionService(
         fake_provider, clock=lambda: datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
@@ -94,7 +147,7 @@ def auth():
 
 
 @pytest.fixture
-def test_settings(tmp_path, monkeypatch):
+def test_settings(monkeypatch):
     """Override every setting for this test, restoring shared settings afterward."""
     with patch.dict(os.environ, {}, clear=True):
         isolated = Settings(
@@ -103,7 +156,7 @@ def test_settings(tmp_path, monkeypatch):
             environment="test",
             api_prefix="/api",
             cors_origins="http://localhost:5173",
-            database_path=str(tmp_path / "test.sqlite3"),
+            database_url=TEST_DATABASE_URL,
             session_expire_days=7,
         )
     # Explicit values take precedence over environment variables and dotenv files.
@@ -114,9 +167,9 @@ def test_settings(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def database_path(test_settings):
-    """Return an uninitialized temporary database path."""
-    return test_settings.database_file
+def database_url(test_settings):
+    """Return the PostgreSQL URL for the disposable test database."""
+    return test_settings.database_url
 
 
 @pytest.fixture
@@ -133,9 +186,9 @@ def test_app(test_settings):
 
 
 @pytest.fixture
-def initialized_database(database_path):
+def initialized_database(database_url):
     database.init_db()
-    return database_path
+    return database_url
 
 
 @pytest.fixture
@@ -147,9 +200,10 @@ def db(initialized_database):
 @pytest.fixture
 def user_id(db):
     return db.execute(
-        "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO users (name, email, password_hash, created_at) "
+        "VALUES (%s, %s, %s, %s) RETURNING id",
         ("Schema Tester", "schema@example.test", "synthetic", "2026-12-08T09:00:00+00:00"),
-    ).lastrowid
+    ).fetchone()["id"]
 
 
 @pytest.fixture
@@ -166,12 +220,13 @@ def existing_tasks(api):
             db.execute(
                 """INSERT INTO tasks
                 (id,user_id,title,description,status,due_date,created_at,updated_at,completed_at)
-                VALUES (?,?,?,?,?,?,?,?,?)""",
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (ids[index], owner, "Existing synthetic task", "Keep this description",
                  status, "2026-12-10", created, updated, completed),
             )
             db.execute(
-                "INSERT INTO subtasks (id,task_id,title,position,completed_at) VALUES (?,?,?,?,?)",
+                "INSERT INTO subtasks (id,task_id,title,position,completed_at) "
+                "VALUES (%s,%s,%s,%s,%s)",
                 (ids[index+2], ids[index], "Existing synthetic step", 0, updated if index == 0 else None),
             )
     return ids

@@ -31,7 +31,7 @@ def insert_task(
     db.execute(
         """INSERT INTO tasks
         (id,user_id,title,description,priority,status,due_date,created_at,updated_at,completed_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             task_id,
             owner,
@@ -63,7 +63,7 @@ def insert_subtask(
     db.execute(
         """INSERT INTO subtasks
         (id,task_id,title,estimated_minutes,position,completed_at)
-        VALUES (?,?,?,?,?,?)""",
+        VALUES (%s,%s,%s,%s,%s,%s)""",
         (subtask_id, task_id, title, estimated_minutes, position, completed_at),
     )
     db.commit()
@@ -106,7 +106,7 @@ def test_missing_invalid_expired_and_revoked_sessions_are_unauthorized(api, db):
         headers={"Authorization": "Bearer expired-token"},
     ).status_code == 401
     db.execute(
-        "DELETE FROM sessions WHERE token_hash = ?",
+        "DELETE FROM sessions WHERE token_hash = %s",
         (hash_session_token("synthetic-token-1"),),
     )
     db.commit()
@@ -442,7 +442,7 @@ def _table_snapshot(db):
     snapshot = {}
     for table in ("users", "sessions", "tasks", "subtasks"):
         rows = db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
-        snapshot[table] = [tuple(row) for row in rows]
+        snapshot[table] = [tuple(row.values()) for row in rows]
     return snapshot
 
 

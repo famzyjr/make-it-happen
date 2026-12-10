@@ -1,13 +1,13 @@
 """Read-only endpoint for ranked, explainable next actions."""
 
-import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from psycopg import Connection
 
-from ..database import get_db
+from ..database import DatabaseError, get_db
 from ..dependencies import get_current_user
 from ..do_next import (
     SubtaskState,
@@ -26,7 +26,7 @@ def get_do_next_clock() -> Callable[[], datetime]:
     return lambda: datetime.now(timezone.utc)
 
 
-def _load_candidates(db: sqlite3.Connection, user_id: int) -> list[TaskState]:
+def _load_candidates(db: Connection, user_id: int) -> list[TaskState]:
     rows = db.execute(
         """
         SELECT
@@ -43,7 +43,7 @@ def _load_candidates(db: sqlite3.Connection, user_id: int) -> list[TaskState]:
             s.completed_at AS subtask_completed_at
         FROM tasks AS t
         LEFT JOIN subtasks AS s ON s.task_id = t.id
-        WHERE t.user_id = ? AND t.status <> 'completed'
+        WHERE t.user_id = %s AND t.status <> 'completed'
         ORDER BY t.id ASC, s.position ASC
         """,
         (user_id,),
@@ -107,7 +107,7 @@ def do_next(
         examples=["Africa/Lagos", "UTC", "America/New_York"],
     ),
     current_user: UserPublic = Depends(get_current_user),
-    db: sqlite3.Connection = Depends(get_db),
+    db: Connection = Depends(get_db),
     clock: Callable[[], datetime] = Depends(get_do_next_clock),
 ) -> DoNextResponse:
     try:
@@ -128,7 +128,7 @@ def do_next(
     try:
         candidates = _load_candidates(db, current_user.id)
         return DoNextResponse(items=rank_recommendations(candidates, local_date))
-    except sqlite3.Error:
+    except DatabaseError:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Recommendations could not be retrieved.",

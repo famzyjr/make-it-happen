@@ -2,7 +2,6 @@
 
 import json
 import logging
-import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +20,7 @@ from app.ai.limits import UsageLimiter
 from app.routers.captures import get_usage_limiter
 from app.routers.task_breakdown import get_breakdown_service
 from app.routers.task_breakdown import router as task_router
+from db_helpers import is_idle, make_read_only, snapshot_database
 from scripts import smoke_breakdown
 
 ENDPOINT = "/api/tasks/breakdown"
@@ -364,24 +364,14 @@ def test_concurrent_breakdown_requests_share_admission(
 def test_stateless_persistence_boundary_and_no_transaction_during_generation(
     breakdown_api, auth, fake_provider, existing_tasks, monkeypatch
 ):
-    with database.db_session() as db:
-        before = list(db.iterdump())
+    before = snapshot_database()
     assert existing_tasks
 
     real_connect = database.connect
     connections = []
-    denied_writes = []
 
     def read_only_connect():
-        connection = real_connect()
-
-        def authorize(action, *args):
-            if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
-                denied_writes.append(action)
-                return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-
-        connection.set_authorizer(authorize)
+        connection = make_read_only(real_connect())
         connections.append(connection)
         return connection
 
@@ -389,7 +379,7 @@ def test_stateless_persistence_boundary_and_no_transaction_during_generation(
 
     def assert_no_transaction():
         assert connections
-        assert not connections[-1].in_transaction
+        assert is_idle(connections[-1])
 
     fake_provider.on_call = assert_no_transaction
     fake_provider.raw = json.dumps(envelope(suggestion("Add a new research step")))
@@ -406,10 +396,7 @@ def test_stateless_persistence_boundary_and_no_transaction_during_generation(
     fake_provider.error = AIError("ai_timeout")
     assert breakdown_api.post(ENDPOINT, json=REQUEST, headers=auth).status_code == 504
 
-    with database.db_session() as db:
-        after = list(db.iterdump())
-    assert after == before
-    assert denied_writes == []
+    assert snapshot_database() == before
 
 
 def test_untrusted_prompt_content_and_logs_never_escape(breakdown_api, auth, fake_provider, caplog):
