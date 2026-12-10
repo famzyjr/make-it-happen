@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .config import settings
 from .database import init_db
-from .routers import auth, captures, task_breakdown
+from .routers import auth, captures, do_next, task_breakdown
 
 
 @asynccontextmanager
@@ -19,7 +19,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    description="Authentication, account and reviewable task suggestion API for Make It Happen.",
+    description="Authentication, reviewable task suggestions, and deterministic next-action recommendations for Make It Happen.",
     version=__version__,
     lifespan=lifespan,
 )
@@ -39,7 +39,8 @@ app.add_middleware(
 
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(captures.router, prefix=settings.api_prefix)
-# Keep the literal path ahead of any future /api/tasks/{task_id} router.
+# Keep literal task routes ahead of any future /api/tasks/{task_id} router.
+app.include_router(do_next.router, prefix=settings.api_prefix)
 app.include_router(task_breakdown.router, prefix=settings.api_prefix)
 
 
