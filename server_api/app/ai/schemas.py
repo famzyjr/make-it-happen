@@ -4,9 +4,25 @@ from datetime import date
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 IANA_TIMEZONES = frozenset(available_timezones()) - {"localtime", "posixrules"}
+
+
+def validate_iana_timezone(value: str) -> str:
+    if value not in IANA_TIMEZONES:
+        raise ValueError("Use a supported IANA timezone")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("Use a supported IANA timezone") from None
+    return value
+
+
+CaptureTimezone = Annotated[
+    str, Field(min_length=1, max_length=100, examples=["Africa/Lagos"]),
+    AfterValidator(validate_iana_timezone),
+]
 
 
 class StrictModel(BaseModel):
@@ -18,24 +34,13 @@ class ExtractRequest(StrictModel):
         min_length=1, max_length=10000,
         examples=["Prepare the showcase by Thursday. Bring the demo phone."],
     )
-    timezone: str = Field(min_length=1, max_length=100, examples=["Africa/Lagos"])
+    timezone: CaptureTimezone
 
     @field_validator("text")
     @classmethod
     def nonblank_text(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("Text must not be blank")
-        return value
-
-    @field_validator("timezone")
-    @classmethod
-    def iana_timezone(cls, value: str) -> str:
-        if value not in IANA_TIMEZONES:
-            raise ValueError("Use a supported IANA timezone")
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
-            raise ValueError("Use a supported IANA timezone") from None
         return value
 
 
