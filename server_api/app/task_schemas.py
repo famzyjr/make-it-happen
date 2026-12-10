@@ -12,6 +12,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     with_config,
 )
@@ -51,6 +52,28 @@ class SubtaskCreate(BaseModel):
 
     title: Title
     estimated_minutes: Estimate | None = Field(default=None, description="Whole minutes, or null by default.")
+
+
+class SubtaskAppend(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subtasks: list[SubtaskCreate] = Field(min_length=1, max_length=MAX_SUBTASKS)
+
+
+@with_config(ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1}))
+class SubtaskChanges(TypedDict, total=False):
+    title: Title
+    estimated_minutes: Estimate | None
+    completed: StrictBool
+
+
+def require_subtask_changes(changes: SubtaskChanges) -> SubtaskChanges:
+    if not changes:
+        raise ValueError("Supply at least one editable subtask field")
+    return changes
+
+
+SubtaskPatch = Annotated[SubtaskChanges, AfterValidator(require_subtask_changes)]
 
 
 class TaskCreate(BaseModel):
