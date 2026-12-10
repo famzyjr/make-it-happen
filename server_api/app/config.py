@@ -1,12 +1,18 @@
 """Application settings loaded from environment variables."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+HOST_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+ORIGIN_PATTERN = re.compile(
+    rf"https?://(?:{HOST_LABEL}(?:\.{HOST_LABEL})*\.?|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?"
+)
 
 
 class Settings(BaseSettings):
@@ -38,11 +44,22 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [
-            origin.strip().rstrip("/")
-            for origin in self.cors_origins.split(",")
-            if origin.strip()
-        ]
+        origins = []
+        for entry in self.cors_origins.split(","):
+            if not entry.strip():
+                continue
+            origin = entry.strip().rstrip("/")
+            try:
+                if not ORIGIN_PATTERN.fullmatch(origin):
+                    raise ValueError
+                # urlsplit validates bracketed IPs. Accessing port validates its range.
+                urlsplit(origin).port
+            except ValueError:
+                raise ValueError(
+                    "CORS_ORIGINS must contain exact HTTP(S) origins with optional ports."
+                ) from None
+            origins.append(origin)
+        return origins
 
     @property
     def database_file(self) -> Path:
