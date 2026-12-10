@@ -2,14 +2,23 @@
 
 import argparse
 import json
+import os
 import re
 import secrets
 import sys
+from contextlib import nullcontext
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import monotonic
 
 ENDPOINT = "/api/tasks/breakdown"
+SNAPSHOT_TABLES = ("users", "sessions", "tasks", "subtasks")
+
+
+def snapshot(db) -> dict[str, list[dict]]:
+    return {
+        table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+        for table in SNAPSHOT_TABLES
+    }
 
 SCENARIOS = [
     {
@@ -125,16 +134,19 @@ def run_live() -> int:
 
     report = {
         "endpoint": ENDPOINT,
-        "database": "temporary SQLite database with a synthetic user, session, task and two steps",
+        "database": "configured PostgreSQL database with a synthetic user, session, task and two steps",
         "model": settings.ai_model,
         "attempt_budget": len(SCENARIOS),
         "generation_attempts": 0,
         "manual_semantic_review_required": MANUAL_REVIEW,
         "scenarios": [],
     }
-    with TemporaryDirectory(prefix="make-it-happen-breakdown-") as temporary:
-        previous_database_path = settings.database_path
-        settings.database_path = str(Path(temporary) / "breakdown.sqlite3")
+    with nullcontext():
+        previous_database_url = settings.database_url
+        smoke_url = os.environ.get("SMOKE_DATABASE_URL")
+        if smoke_url:
+            settings.database_url = smoke_url
+        database.init_db()
         provider = GeminiProvider(settings)
         app.dependency_overrides[get_breakdown_service] = lambda: BreakdownService(provider)
         token = secrets.token_urlsafe(32)
@@ -145,30 +157,43 @@ def run_live() -> int:
                 showcase = SCENARIOS[1]["payload"]
                 with database.db_session() as db:
                     db.execute(
-                        "INSERT INTO users (name,email,password_hash,created_at) VALUES (?,?,?,?)",
+                        "DELETE FROM tasks WHERE user_id IN "
+                        "(SELECT id FROM users WHERE email = %s)",
+                        ("breakdown-smoke@example.test",),
+                    )
+                    db.execute(
+                        "DELETE FROM users WHERE email = %s",
+                        ("breakdown-smoke@example.test",),
+                    )
+                    db.execute(
+                        "INSERT INTO users (name,email,password_hash,created_at) VALUES (%s,%s,%s,%s)",
                         ("Synthetic Smoke User", "breakdown-smoke@example.test", "unused", timestamp),
                     )
-                    user_id = db.execute("SELECT id FROM users WHERE email = ?", ("breakdown-smoke@example.test",)).fetchone()[0]
+                    user_id = db.execute(
+                        "SELECT id FROM users WHERE email = %s",
+                        ("breakdown-smoke@example.test",),
+                    ).fetchone()["id"]
                     db.execute(
-                        "INSERT INTO sessions (token_hash,user_id,created_at,expires_at) VALUES (?,?,?,?)",
+                        "INSERT INTO sessions (token_hash,user_id,created_at,expires_at) VALUES (%s,%s,%s,%s)",
                         (hash_session_token(token), user_id, timestamp, "2099-01-01T00:00:00+00:00"),
                     )
                     db.execute(
                         "INSERT INTO tasks (id,user_id,title,description,status,created_at,updated_at) "
-                        "VALUES (?,?,?,?,?,?,?)",
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s)",
                         (task_id, user_id, showcase["title"], showcase["description"],
                          "in_progress", timestamp, timestamp),
                     )
-                    db.executemany(
-                        "INSERT INTO subtasks (id,task_id,title,estimated_minutes,position,completed_at) "
-                        "VALUES (?,?,?,?,?,?)",
-                        [(f"00000000-0000-4000-8000-{position + 2:012d}", task_id, title, 20, position,
-                          timestamp if position == 0 else None)
-                         for position, title in enumerate(showcase["existing_subtasks"])],
-                    )
+                    with db.cursor() as cursor:
+                        cursor.executemany(
+                            "INSERT INTO subtasks (id,task_id,title,estimated_minutes,position,completed_at) "
+                            "VALUES (%s,%s,%s,%s,%s,%s)",
+                            [(f"00000000-0000-4000-8000-{position + 2:012d}", task_id, title, 20, position,
+                              timestamp if position == 0 else None)
+                             for position, title in enumerate(showcase["existing_subtasks"])],
+                        )
 
                 with database.db_session() as db:
-                    before = list(db.iterdump())
+                    before = snapshot(db)
                 headers = {"Authorization": f"Bearer {token}"}
                 full_capacity = SCENARIOS[2]["payload"]
                 started = monotonic()
@@ -229,12 +254,12 @@ def run_live() -> int:
 
                 with database.db_session() as db:
                     report["persistence_check"] = {
-                        "unchanged": list(db.iterdump()) == before,
-                        "tables": ["users", "sessions", "tasks", "subtasks"],
+                        "unchanged": snapshot(db) == before,
+                        "tables": list(SNAPSHOT_TABLES),
                     }
         finally:
             app.dependency_overrides.pop(get_breakdown_service, None)
-            settings.database_path = previous_database_path
+            settings.database_url = previous_database_url
 
     report["stopped_early"] = len(report["scenarios"]) < len(SCENARIOS)
     print(json.dumps(report, indent=2))

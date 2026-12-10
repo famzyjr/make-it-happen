@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     # Comma-separated list, e.g. "http://localhost:5173,https://app.example.com"
     cors_origins: str = "http://localhost:5173"
 
-    database_path: str = "data/app.db"
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/make_it_happen"
     session_expire_days: int = 7
 
     gemini_api_key: SecretStr = SecretStr("")
@@ -61,10 +61,18 @@ class Settings(BaseSettings):
             origins.append(origin)
         return origins
 
-    @property
-    def database_file(self) -> Path:
-        path = Path(self.database_path)
-        return path if path.is_absolute() else BASE_DIR / path
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("DATABASE_URL must not be empty")
+        # Render and some providers still hand out the legacy ``postgres://`` scheme.
+        if value.startswith("postgres://"):
+            value = "postgresql://" + value.removeprefix("postgres://")
+        if not value.startswith("postgresql://"):
+            raise ValueError("DATABASE_URL must be a PostgreSQL connection string")
+        return value
 
 
 @lru_cache

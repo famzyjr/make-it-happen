@@ -1,10 +1,10 @@
-"""Subtask mutation tests through the assembled application and production SQLite."""
+"""Subtask mutation tests through the assembled application and production PostgreSQL."""
 
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from app import database, task_store
@@ -349,14 +349,23 @@ def test_late_child_insert_failure_rolls_back_and_closes_connections(api, auth, 
     before = rows()
     with database.db_session() as db:
         db.execute("""
-            CREATE TRIGGER fail_later_append BEFORE INSERT ON subtasks
-            WHEN NEW.position = 2 AND NEW.title = 'Second new step' AND EXISTS (
-                SELECT 1 FROM subtasks WHERE task_id = NEW.task_id AND title = 'First new step'
-            )
+            CREATE OR REPLACE FUNCTION fail_later_append() RETURNS trigger
+            LANGUAGE plpgsql AS $$
             BEGIN
-                SELECT RAISE(FAIL, 'private insert failure');
-            END
+                IF NEW.position = 2 AND NEW.title = 'Second new step' AND EXISTS (
+                    SELECT 1 FROM subtasks
+                    WHERE task_id = NEW.task_id AND title = 'First new step'
+                ) THEN
+                    RAISE EXCEPTION 'private insert failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $$
         """)
+        db.execute(
+            "CREATE TRIGGER fail_later_append BEFORE INSERT ON subtasks "
+            "FOR EACH ROW EXECUTE FUNCTION fail_later_append()"
+        )
 
     connections = []
     connect = database.connect
@@ -375,7 +384,7 @@ def test_late_child_insert_failure_rolls_back_and_closes_connections(api, auth, 
     assert response.json() == DATABASE_ERROR
     assert len(connections) == 2
     for connection in connections:
-        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        with pytest.raises(psycopg.OperationalError, match="closed"):
             connection.execute("SELECT 1")
     assert rows() == before
     assert api.post(path, headers=auth, json={"subtasks": steps(1)}).status_code == 201
@@ -389,41 +398,47 @@ def test_parent_update_failure_rolls_back_child_write(api, auth, task_clock, met
     before = rows()
     with database.db_session() as db:
         db.execute("""
-            CREATE TRIGGER fail_parent_refresh AFTER UPDATE OF updated_at ON tasks
+            CREATE OR REPLACE FUNCTION fail_parent_refresh() RETURNS trigger
+            LANGUAGE plpgsql AS $$
             BEGIN
-                SELECT RAISE(FAIL, 'private timestamp failure');
-            END
+                RAISE EXCEPTION 'private timestamp failure';
+            END;
+            $$
         """)
+        db.execute(
+            "CREATE TRIGGER fail_parent_refresh AFTER UPDATE OF updated_at ON tasks "
+            "FOR EACH ROW EXECUTE FUNCTION fail_parent_refresh()"
+        )
     task_clock(1)
     response = mutate(api, auth, method, task_id, step_id)
     assert response.status_code == 500
     assert response.json() == DATABASE_ERROR
     assert rows() == before
     with database.db_session() as db:
-        db.execute("DROP TRIGGER fail_parent_refresh")
+        db.execute("DROP TRIGGER fail_parent_refresh ON tasks")
     assert mutate(api, auth, method, task_id, step_id).status_code == 200
 
 
-def test_append_commit_failure_rolls_back_child_and_parent_timestamp(api, auth, monkeypatch, task_clock):
+def test_append_commit_failure_rolls_back_child_and_parent_timestamp(api, auth, task_clock):
     task = create(api, auth, subtasks=steps(1))
     before = rows()
     with database.db_session() as db:
         db.execute("""
-            CREATE TRIGGER defer_bad_append AFTER INSERT ON subtasks
-            WHEN NEW.title = 'Fail at commit'
+            CREATE OR REPLACE FUNCTION defer_bad_append() RETURNS trigger
+            LANGUAGE plpgsql AS $$
             BEGIN
-                INSERT INTO subtasks (id, task_id, title, position)
-                VALUES ('fault-id', 'missing-parent', 'Fault step', 0);
-            END
+                IF NEW.title = 'Fail at commit' THEN
+                    INSERT INTO subtasks (id, task_id, title, position)
+                    VALUES ('fault-id', 'missing-parent', 'Fault step', 0);
+                END IF;
+                RETURN NEW;
+            END;
+            $$
         """)
-    connect = database.connect
-
-    def defer_foreign_keys():
-        db = connect()
-        db.execute("PRAGMA defer_foreign_keys = ON")
-        return db
-
-    monkeypatch.setattr(database, "connect", defer_foreign_keys)
+        db.execute(
+            "CREATE TRIGGER defer_bad_append AFTER INSERT ON subtasks "
+            "FOR EACH ROW EXECUTE FUNCTION defer_bad_append()"
+        )
     task_clock(1)
     path = subtask_path(task["id"])
     response = api.post(path, headers=auth, json={"subtasks": [{"title": "Fail at commit"}]})

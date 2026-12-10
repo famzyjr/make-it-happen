@@ -9,7 +9,7 @@ import pytest
 
 
 @pytest.mark.parametrize("key", ["", "synthetic-key-not-a-credential"])
-def test_fresh_application_startup_with_and_without_key(tmp_path, key):
+def test_fresh_application_startup_with_and_without_key(database_url, key):
     code = '''
 import os
 import sys
@@ -21,7 +21,7 @@ with patch.dict(os.environ, {}, clear=True), patch(
     "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
 ):
     from app.config import settings
-settings.database_path = sys.argv[1]
+settings.database_url = sys.argv[1]
 settings.gemini_api_key = SecretStr(sys.argv[2])
 
 with patch("google.genai.Client", side_effect=AssertionError("Startup must not construct SDK client")):
@@ -35,7 +35,7 @@ with patch("google.genai.Client", side_effect=AssertionError("Startup must not c
 print("startup verified")
 '''
     result = subprocess.run(
-        [sys.executable, "-c", code, str(tmp_path / "startup.sqlite3"), key],
+        [sys.executable, "-c", code, database_url, key],
         cwd=Path(__file__).resolve().parents[1], env={"PATH": os.defpath},
         text=True, capture_output=True, timeout=30,
     )

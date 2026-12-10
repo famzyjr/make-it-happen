@@ -7,7 +7,7 @@ session validation, logout, and reviewable AI task drafts for the React frontend
 
 - FastAPI
 - Pydantic v2 / pydantic-settings
-- SQLite (Python standard library `sqlite3`)
+- PostgreSQL 14+ (via `psycopg` 3)
 - Uvicorn
 
 Authentication uses opaque bearer tokens. Passwords are hashed with
@@ -17,6 +17,7 @@ PBKDF2-HMAC-SHA256, and only SHA-256 digests of session tokens are stored.
 
 - Python 3.11 or newer
 - pip
+- A PostgreSQL 14+ database and its connection URL
 
 ## Getting started
 
@@ -49,7 +50,8 @@ Open:
 - Interactive docs: `http://localhost:8000/docs`
 - OpenAPI schema: `http://localhost:8000/openapi.json`
 
-The SQLite database and its tables are created automatically on startup.
+The PostgreSQL tables are created automatically on startup. Set
+`DATABASE_URL` in `.env` (or the environment) before starting the API.
 
 ## Environment variables
 
@@ -60,7 +62,7 @@ APP_NAME=server_api
 ENVIRONMENT=development
 API_PREFIX=/api
 CORS_ORIGINS=http://localhost:5173
-DATABASE_PATH=data/app.db
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/make_it_happen
 SESSION_EXPIRE_DAYS=7
 ```
 
@@ -70,7 +72,7 @@ SESSION_EXPIRE_DAYS=7
 | `ENVIRONMENT` | `development` | Environment label returned by `/health` |
 | `API_PREFIX` | `/api` | Prefix for authentication and domain routes |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
-| `DATABASE_PATH` | `data/app.db` | SQLite file; relative paths resolve from `server_api/` |
+| `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/make_it_happen` | PostgreSQL connection string |
 | `SESSION_EXPIRE_DAYS` | `7` | Lifetime in days for newly issued sessions |
 
 For local development, set `CORS_ORIGINS=http://localhost:5173`. To allow
@@ -86,20 +88,40 @@ paths, queries, fragments and user information are rejected at startup. An empty
 setting allows no cross-origin browsers. Origin matching includes the scheme
 and port. Restart the API after changing its environment.
 
-For the production Railway service, mount persistent storage at `/data` and run
-a single backend instance. Replace the example Vercel origin below with the
-actual frontend origin.
+### Render deployment
+
+The repository root contains a `render.yaml` blueprint that creates a Python web
+service and a Render PostgreSQL database. In the Render dashboard:
+
+1. Create a new **Blueprint** from this repository.
+2. Set `CORS_ORIGINS` to your deployed frontend origin.
+3. Set `GEMINI_API_KEY` if you want the AI routes enabled.
+4. Leave `DATABASE_URL` to the value injected from the Render database.
+
+If you create the services manually instead, use:
 
 ```env
 ENVIRONMENT=production
 API_PREFIX=/api
 CORS_ORIGINS=https://your-frontend.vercel.app
-DATABASE_PATH=/data/make_it_happen.db
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/DATABASE
 SESSION_EXPIRE_DAYS=7
 ```
 
+Use the Render PostgreSQL **Internal Database URL** when the web service and
+database are in the same region. It is faster and does not require SSL. Use the
+**External Database URL** (with `?sslmode=require`) only from outside Render.
+
+Render service settings:
+
+- Root directory: `server_api`
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/health`
+- One instance (the AI usage limiter is process-local)
+
 Set the frontend's build-time `VITE_API_URL` to `http://localhost:8000`
-locally or to the public HTTPS Railway base URL in production. Use the base
+locally or to the public HTTPS Render base URL in production. Use the base
 without a trailing slash or `/api`; the client service paths already supply
 `/api`. Rebuild the frontend after changing this setting.
 
@@ -186,7 +208,7 @@ Response `200` contains the public user object (`id`, `name`, `email`,
 `created_at`). This request can verify a restored session. Send the opaque
 token as a bearer credential on protected requests. The API rejects a token at
 its expiration timestamp and afterward. Expired session rows are retained in
-SQLite. Physical cleanup is deferred.
+PostgreSQL. Physical cleanup is deferred.
 
 ### Logout
 
@@ -213,7 +235,7 @@ values and request bodies are omitted, including for malformed JSON.
 
 ## Database
 
-SQLite stores two tables in `data/app.db`:
+PostgreSQL stores four tables: `users`, `sessions`, `tasks`, and `subtasks`:
 
 ```text
 users
@@ -221,11 +243,20 @@ users
 
 sessions
   token_hash (primary key), user_id, created_at, expires_at
+
+tasks
+  id (UUID text), user_id, title, description, category, priority, status,
+  due_date, estimated_minutes, created_at, updated_at, completed_at
+
+subtasks
+  id (UUID text), task_id, title, estimated_minutes, position, completed_at
 ```
 
-`token_hash` is the SHA-256 digest of the bearer token. Expired sessions are
-rejected by `/api/auth/me` and removed when encountered. Deleting the database
-file resets all accounts.
+Tables and indexes are created with `CREATE ... IF NOT EXISTS` on startup.
+There is no migration framework: an incompatible pre-existing task schema is
+not migrated. `token_hash` is the SHA-256 digest of the bearer token. Expired
+sessions are rejected by `/api/auth/me` and removed when encountered. Dropping
+the database resets all accounts.
 
 ## Project structure
 
@@ -237,7 +268,7 @@ server_api/
 │   │   └── auth.py          # Register, login, me, logout
 │   ├── __init__.py
 │   ├── config.py            # Environment settings
-│   ├── database.py          # SQLite connections and schema
+│   ├── database.py          # PostgreSQL connections and schema
 │   ├── dependencies.py      # Bearer-token dependency
 │   ├── main.py              # FastAPI app, CORS, lifespan
 │   ├── schemas.py           # Pydantic models and validation
@@ -267,7 +298,7 @@ curl http://localhost:8000/api/auth/me \
 
 ## Security notes
 
-- `.env` and the SQLite database are gitignored.
+- `.env` files are gitignored; database credentials live only in the environment.
 - Passwords are never stored or returned in plain text.
 - Session tokens are random, revocable, and stored only as hashes.
 - Sessions expire after `SESSION_EXPIRE_DAYS`.
@@ -279,8 +310,8 @@ curl http://localhost:8000/api/auth/me \
 - Add rate limiting (for example at the reverse proxy) before exposing the
   login endpoint publicly.
 
-For a multi-instance production deployment, replace SQLite with a managed
-database and use a persistent volume if you keep SQLite.
+PostgreSQL supports multiple API instances, but the AI usage limiter is still
+process-local. Run a single instance or replace the limiter before scaling out.
 
 ## Troubleshooting
 
@@ -498,7 +529,7 @@ git diff --check
 ```
 
 Tests disable local dotenv/environment configuration before application import,
-use disposable SQLite databases and synthetic sessions, exercise the production
+use a disposable PostgreSQL database and synthetic sessions, exercise the production
 authentication dependency, and prohibit socket connections. Deterministic providers
 test service/prompt behavior; a fake SDK and the actual SDK with mock HTTP transport
 test error translation, timeout cancellation, resource cleanup, serialization and
@@ -686,7 +717,7 @@ single-attempt policy, and provider error translation apply to either endpoint.
 [Gemini inline image input](https://ai.google.dev/gemini-api/docs/generate-content/image-understanding)
 
 Upload bytes and generated drafts are transient. Automated persistence checks
-use the production SQLite schema and verify that task, subtask, user and session
+use the production PostgreSQL schema and verify that task, subtask, user and session
 records are unchanged during valid-session success and failure scenarios, with
 no transaction open while the provider runs. Existing expired-session cleanup
 continues during authentication.
@@ -735,8 +766,8 @@ schema is not migrated by this initializer.
 The database enforces required ownership, task/subtask primary keys, approved
 category/priority/status enums, title lengths of 2–100 (with no surrounding ASCII
 spaces), descriptions up to 500 characters, and nullable integer estimates of
-1–1440 minutes. SQLite integer affinity may convert numeric strings or integral
-floats to integers; strict request types belong in Pydantic validation.
+1–1440 minutes. Strict request types belong in Pydantic validation; PostgreSQL
+rejects values outside the declared integer range.
 `tasks(user_id, created_at, id)` supports owner-scoped listing. The unique index
 on `subtasks(task_id, position)` supports ordered retrieval and prevents duplicate
 sibling positions. Positions can have gaps. Task deletion cascades to subtasks;
@@ -774,10 +805,13 @@ python -m pytest -q
 
 `requirements-dev.txt` includes the existing runtime pins plus Pytest and HTTPX.
 `tests/conftest.py` supplies deterministic `test_settings`, a fresh `test_app`,
-`database_path` (uninitialized),
-`initialized_database`, `db`, and `user_id` fixtures. All databases use Pytest's
-temporary directories. `test_settings` overrides all current settings with
-explicit test values and restores them after each test. `test_app` executes the
+`database_url` (from `TEST_DATABASE_URL`), `initialized_database`, `db`, and
+`user_id` fixtures. Tests run against a disposable PostgreSQL database whose
+`public` schema is dropped and recreated for each test. Set `TEST_DATABASE_URL`
+(for example `postgresql://postgres:postgres@localhost:5432/make_it_happen_test`)
+before running the suite; it defaults to that local URL. `test_settings`
+overrides all current settings with explicit test values and restores them after
+each test. `test_app` executes the
 production application module after those settings are applied, so routes use
 `/api` regardless of local environment settings, without replacing the cached
 production app. HTTP tests should request `test_app` instead of importing
@@ -909,8 +943,8 @@ installed and the configured development Gemini model/credentials available, run
 python scripts/smoke_breakdown.py --run-live
 ```
 
-The runner exercises the authenticated FastAPI endpoint with a disposable SQLite
-database and synthetic records. It first checks that a task at full capacity
+The runner exercises the authenticated FastAPI endpoint with a disposable
+PostgreSQL database and synthetic records. It first checks that a task at full capacity
 returns an empty response with zero generation attempts. The four generation
 scenarios cover the assignment, existing showcase, one remaining slot, and simple
 charger task. It reports validated responses, latency, provider token usage when
@@ -969,9 +1003,9 @@ Create a task with one reviewed step using `POST /api/tasks`.
 }
 ```
 
-The parent and all submitted subtasks are committed in one SQLite transaction.
-A validation failure writes nothing. If any insert or the commit fails, SQLite
-rolls back the whole creation. New subtasks begin incomplete.
+The parent and all submitted subtasks are committed in one PostgreSQL
+transaction. A validation failure writes nothing. If any insert or the commit
+fails, PostgreSQL rolls back the whole creation. New subtasks begin incomplete.
 
 The `201` body uses the same Task representation as detail and patch, and as
 each item in the list.
@@ -1019,7 +1053,7 @@ independent.
 | `401` | Missing, invalid, expired or revoked bearer session. Includes `WWW-Authenticate: Bearer`. |
 | `404` | The UUID is missing from the authenticated account. Missing and foreign tasks return `{"detail":"Task not found."}`. |
 | `422` | Invalid UUID, JSON body or request fields. The `detail` array includes `loc`, `msg` and `type`, with submitted values omitted. |
-| `500` | SQLite operation failed. Returns `{"detail":"Task database operation failed."}`. |
+| `500` | PostgreSQL operation failed. Returns `{"detail":"Task database operation failed."}`. |
 
 ### Frontend integration
 
@@ -1069,7 +1103,7 @@ must be 2–100 characters. Estimates may be omitted, null or JSON integers from
 `completed` accepts only JSON true or false. IDs, ownership, positions, timestamps
 and parent fields are read-only. Requests with unknown fields are rejected.
 
-SQLite acquires its write lock before checking ownership, capacity and positions.
+PostgreSQL locks the parent task row before checking ownership, capacity and positions.
 The maximum is eight stored steps per task. If a valid batch fits, all its steps
 are inserted in input order after the highest occupied position, starting at
 zero for an empty list. Existing positions survive deletion, so gaps and values
@@ -1120,7 +1154,7 @@ returns this canonical parent.
 | `404` | Append returns `{"detail":"Task not found."}` for absent or foreign parents. PATCH and DELETE return `{"detail":"Task or subtask not found."}` for absent or foreign records or an incorrect parent-child pairing. |
 | `409` | `{"detail":"A task can have at most 8 subtasks.","code":"subtask_capacity_exceeded"}` when a valid append batch exceeds remaining capacity. The entire batch is rejected and the parent's timestamp stays unchanged. |
 | `422` | Invalid UUID, JSON or fields, including empty appends, appends with more than eight entries and empty PATCH bodies. The safe `detail` array contains `loc`, `msg` and `type`. |
-| `500` | SQLite operation failed. Returns `{"detail":"Task database operation failed."}`. |
+| `500` | PostgreSQL operation failed. Returns `{"detail":"Task database operation failed."}`. |
 
 ### Frontend handoff for issues #14 and #15
 
@@ -1235,6 +1269,6 @@ recommendations, or invoke Gemini/AI accounting.
 ### Deployment verification
 
 The pinned `tzdata` dependency supplies IANA timezones when the operating system
-has no timezone database. For issue #17, verify that the Railway runtime installs
+has no timezone database. For issue #17, verify that the Render runtime installs
 the backend requirements and that an authenticated Do-Next request with
 `Africa/Lagos` succeeds in the deployed environment.

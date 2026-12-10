@@ -1,4 +1,4 @@
-"""Exercise authentication with the production routes and disposable SQLite."""
+"""Exercise authentication with the production routes and disposable PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -58,7 +58,7 @@ def test_auth_storage_and_login_contract(client):
     assert security.verify_password(ACCOUNT["password"], users[0]["password_hash"])
     token = registered["access_token"]
     assert sessions[0]["token_hash"] == security.hash_session_token(token)
-    assert token not in tuple(sessions[0])
+    assert token not in tuple(sessions[0].values())
     assert sessions[0]["user_id"] == user["id"]
 
     for credentials in (
@@ -100,7 +100,7 @@ def test_register_accepts_boundaries(client, name, email, password):
 def test_login_accepts_legacy_password_below_registration_minimum(client):
     with database.db_session() as db:
         db.execute(
-            "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO users (name, email, password_hash, created_at) VALUES (%s, %s, %s, %s)",
             ("Legacy", "legacy@example.test", security.hash_password("x"), "2026-12-10T08:00:00Z"),
         )
     login = client.post(f"{AUTH}/login", json={"email": " LEGACY@example.test ", "password": "x"})
@@ -137,7 +137,7 @@ def test_sequential_duplicate_email(client):
 
 
 def test_concurrent_duplicate_email(client, monkeypatch):
-    # Both requests have obtained their own SQLite connection before entering
+    # Both requests have obtained their own PostgreSQL connection before entering
     # the hash function. Run real hashing, inserts, constraints and commits.
     ready = Barrier(2)
 
@@ -166,17 +166,25 @@ def test_concurrent_duplicate_email(client, monkeypatch):
 @pytest.mark.parametrize("table", ["users", "sessions"])
 def test_registration_statement_failure_rolls_back(client, table):
     with database.db_session() as db:
-        db.execute(f"""
-            CREATE TRIGGER fail_insert BEFORE INSERT ON {table}
-            BEGIN SELECT RAISE(ABORT, 'internal test failure'); END
+        db.execute("""
+            CREATE OR REPLACE FUNCTION fail_insert_test() RETURNS trigger
+            LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'internal test failure';
+            END;
+            $$
         """)
+        db.execute(
+            f"CREATE TRIGGER fail_insert BEFORE INSERT ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION fail_insert_test()"
+        )
     with TestClient(client.app, raise_server_exceptions=False) as peer:
         response = peer.post(f"{AUTH}/register", json=ACCOUNT)
     assert response.status_code == 500
     assert "internal test failure" not in response.text
     assert stored_accounts() == ([], [])
     with database.db_session() as db:
-        db.execute("DROP TRIGGER fail_insert")
+        db.execute(f"DROP TRIGGER fail_insert ON {table}")
     signup(client)
 
 
@@ -192,21 +200,32 @@ def test_auth_writes_fail_before_success_if_commit_fails(client, operation, even
     before = stored_accounts()
 
     with database.db_session() as db:
-        db.executescript(f"""
+        db.execute("""
             CREATE TABLE commit_fault (
-                user_id INTEGER REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED
-            );
-            CREATE TRIGGER fail_commit AFTER {event} ON sessions
-            BEGIN INSERT INTO commit_fault (user_id) VALUES (-1); END;
+                user_id BIGINT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED
+            )
         """)
+        db.execute("""
+            CREATE OR REPLACE FUNCTION fail_commit_test() RETURNS trigger
+            LANGUAGE plpgsql AS $$
+            BEGIN
+                INSERT INTO commit_fault (user_id) VALUES (-1);
+                RETURN NULL;
+            END;
+            $$
+        """)
+        db.execute(
+            f"CREATE TRIGGER fail_commit AFTER {event} ON sessions "
+            "FOR EACH ROW EXECUTE FUNCTION fail_commit_test()"
+        )
     with TestClient(client.app, raise_server_exceptions=False) as peer:
         failed = peer.post(f"{AUTH}/{operation}", json=payload, headers=headers)
     assert failed.status_code == 500
     assert "FOREIGN KEY" not in failed.text
     assert stored_accounts() == before
     with database.db_session() as db:
-        assert db.execute("SELECT count(*) FROM commit_fault").fetchone()[0] == 0
-        db.execute("DROP TRIGGER fail_commit")
+        assert db.execute("SELECT count(*) AS count FROM commit_fault").fetchone()["count"] == 0
+        db.execute("DROP TRIGGER fail_commit ON sessions")
     if operation != "register":
         assert client.get(f"{AUTH}/me", headers=headers).status_code == 200
     assert client.post(f"{AUTH}/{operation}", json=payload, headers=headers).status_code == {
@@ -396,7 +415,8 @@ def test_authenticated_workflow_and_durable_per_session_logout(api, fake_provide
 
 
 def test_auth_openapi_and_startup(client, test_settings):
-    assert test_settings.database_file.is_file()
+    with database.db_session() as db:
+        assert db.execute("SELECT 1 AS ok").fetchone()["ok"] == 1
     assert client.get("/health").json() == {"environment": "test", "status": "ok"}
 
     schema = client.get("/openapi.json").json()

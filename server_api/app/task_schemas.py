@@ -25,7 +25,7 @@ Estimate = Annotated[int, Field(strict=True, ge=1, le=1440)]
 
 
 def validate_text(value: str) -> str:
-    # SQLite's length() stops at the first NUL. Reject text it cannot count or encode.
+    # PostgreSQL text cannot store NUL bytes. Reject text it cannot encode.
     if "\x00" in value:
         raise ValueError("Text cannot contain NUL characters")
     value.encode("utf-8")
