@@ -987,8 +987,8 @@ independent.
   subtask endpoints below for an existing task.
 - **#15 Do-Next and Progress.** Compute task progress from saved parent status
   and step completion timestamps. Show completed steps out of total, with no
-  percentage for an empty step list. Recommendations depend on #7. Refresh
-  them after mutations and local-day changes when that endpoint is available.
+  percentage for an empty step list. Refresh [Do-Next recommendations](#do-next-recommendations-issue-7)
+  after mutations and local-day changes.
 
 Server state is authoritative. New accounts begin with an empty task list.
 Keep existing unscoped localStorage tasks out of automatic uploads. Clear
@@ -996,15 +996,6 @@ account-specific state at logout or account switch and discard late responses
 from the previous session. After an uncertain mutation, refresh using list or
 detail and reconcile server state before another write. A repeated POST can
 create a duplicate, so avoid automatic retry after an unknown outcome.
-
-### Backend integration
-
-- **#7 Do-Next.** Reuse `task_store.list_tasks` for an owner-scoped snapshot of
-  tasks with ordered subtasks. Use the canonical date, UTC timestamp and
-  completion fields. Register the literal `GET /api/tasks/do-next` in
-  `app/main.py` before the task CRUD router and test dispatch through the
-  assembled app. `POST /api/tasks/breakdown` is already registered ahead of
-  the dynamic routes.
 
 ## Confirmed subtask persistence (issue #6)
 
@@ -1095,8 +1086,103 @@ returns this canonical parent.
   can create duplicate steps.
 - **#15 Progress and Do-Next.** Count saved steps with a non-null `completed_at`
   and display the completed count against the total. Omit the step percentage
-  for zero steps. Use the parent status for explicit task completion. Once #7
-  is available, refresh recommendations after successful task or step mutations
-  and local-day changes. Verify that the assembled app dispatches the literal
-  `GET /api/tasks/do-next` ahead of the dynamic task detail route and selects the
-  lowest-position incomplete step even when steps have been deleted.
+  for zero steps. Use the parent status for explicit task completion. Refresh
+  [Do-Next recommendations](#do-next-recommendations-issue-7) after successful
+  task or step mutations and local-day changes.
+
+## Do-Next recommendations (issue #7)
+
+`GET /api/tasks/do-next?timezone=Africa%2FLagos` returns up to three live
+recommendations for the authenticated account. Send the existing session as
+`Authorization: Bearer <token>` and provide the required `timezone` query
+parameter as a valid IANA timezone identifier (for example `Africa/Lagos`,
+`UTC`, or `America/New_York`). The server clock is converted to that timezone
+once per request to determine the local calendar date; deadlines remain
+calendar dates and are not converted to UTC timestamps.
+
+Example request:
+
+```http
+GET /api/tasks/do-next?timezone=Africa%2FLagos
+Authorization: Bearer <access_token>
+```
+
+Example successful response with an incomplete subtask:
+
+```json
+{
+  "items": [
+    {
+      "task_id": "338075ba-5075-4751-b869-633c279dd682",
+      "title": "Prepare showcase",
+      "reason": "Due today. High priority.",
+      "next_subtask": {
+        "id": "ab63fdec-464d-4512-8ddf-a29a32b22cdb",
+        "title": "Draft the outline",
+        "estimated_minutes": 15
+      }
+    }
+  ]
+}
+```
+
+A task with no subtasks, or only completed subtasks, has `"next_subtask": null`.
+An unknown estimate remains `null`; the endpoint does not invent one. If the
+user has no unfinished tasks, the response is `{"items": []}`. Completed parent
+tasks are excluded even if they contain incomplete subtasks. Completing all
+subtasks does not complete the parent.
+
+### Ranking and explanation
+
+The endpoint sorts lexicographically in this exact precedence:
+
+1. Deadline category: overdue, due today, future deadline, then undated.
+2. Earliest due date within dated categories.
+3. Priority: high, medium, low.
+4. Existing progress: `in_progress` parent status or at least one completed
+   subtask; these count equally. Merely having subtasks does not count as
+   progress.
+5. Oldest `created_at`, compared as a UTC instant.
+6. Ascending task ID.
+
+Thus a future deadline ranks ahead of an undated high-priority task. The first
+three ranked tasks are returned in backend order. Each `reason` is generated
+from those same deadline, priority and progress fields (for example, `Overdue
+since 7 Dec. Low priority.` or `No deadline. High priority. Already started.`).
+The optional `next_subtask` is the incomplete subtask with the lowest stored
+position, even when positions have gaps; completed subtasks are skipped.
+
+The endpoint is read-only: it does not update task/subtask state, write
+recommendations, or invoke Gemini/AI accounting.
+
+### Errors
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Recommendations returned, including an empty `items` list. |
+| `401` | Missing, invalid, expired, or revoked bearer session. |
+| `422` | Missing or invalid IANA `timezone` query parameter. |
+| `500` | Unexpected storage/internal retrieval failure; internal details are not returned. |
+
+### Frontend integration handoff (FE-05, issue #15)
+
+- Obtain the browser's IANA timezone with
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`, URL-encode it as a query
+  parameter, and send the existing bearer session.
+- Render recommendations in the order returned by the backend; show each
+  server-provided `reason` and the returned first incomplete subtask when it is
+  non-null. Show `estimated_minutes` only when non-null; do not invent a
+  duration.
+- Handle loading, failure/retry, and empty states. Refresh after successful
+  task or subtask mutations and when the local calendar day changes.
+- Clear stale recommendation state when the authenticated account changes.
+  Use persisted task/subtask data for progress displays rather than deriving
+  progress from recommendation payloads. Discard in-flight responses from the
+  previous account after a session change.
+
+### Deployment verification
+
+The pinned `tzdata` dependency supplies IANA timezones when the operating system
+has no timezone database. For issue #17, verify that the Railway runtime installs
+the backend requirements and that an authenticated Do-Next request with
+`Africa/Lagos` succeeds in the deployed environment.

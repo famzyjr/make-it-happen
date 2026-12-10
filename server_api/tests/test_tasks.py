@@ -454,4 +454,4 @@ def test_openapi_documents_task_contract(api):
     paths = list(spec["paths"])
     assert paths.index(f"{TASKS}/breakdown") < paths.index(by_id)
     assert "post" in spec["paths"][f"{TASKS}/breakdown"]
-    assert f"{TASKS}/do-next" not in spec["paths"]
+    assert paths.index(f"{TASKS}/do-next") < paths.index(by_id)
