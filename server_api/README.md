@@ -737,3 +737,137 @@ The upgrade test uses a frozen auth-only schema and synthetic credentials.
 Coordinate `app/database.py`, these fixtures, `pytest.ini`, and the development
 requirements with BE-01 (#3) before merge. Configuration, authentication,
 startup code and runtime requirements have not been changed by BE-02.
+
+## AI task breakdown (issue #9)
+
+`POST /api/tasks/breakdown` generates transient, editable subtask suggestions for
+an unsaved or existing parent task. It requires `Authorization: Bearer <token>`
+and `Content-Type: application/json`. This endpoint is stateless: it does not
+look up a parent task and never creates, updates, or deletes database rows. Existing
+titles are context only. Suggestions are not saved until the user explicitly
+confirms them through the separate task or subtask persistence API.
+
+Example request:
+
+```json
+{
+  "title": "Prepare the Digital Computer Networks assignment",
+  "description": "Research the historical evolution of data communication and the internet. Include relevant diagrams.",
+  "due_date": "2026-12-11",
+  "existing_subtasks": ["Review the lecturer's instructions"]
+}
+```
+
+`title` is required, trimmed, and 2–100 characters. `description` is optional or
+`null`, and is at most 500 characters. `due_date` is optional or `null`; when
+present it must be a real `YYYY-MM-DD` calendar date. `existing_subtasks` is
+optional (defaults to `[]`), must be a list of at most eight strings, and each
+confirmed title must contain 2–100 non-whitespace characters. Input types are
+strict, unknown fields are rejected, and titles already in the list are passed to
+the model without being rewritten.
+
+A successful response is `200`:
+
+```json
+{
+  "subtasks": [
+    {"title": "Research early data communication technologies", "estimated_minutes": 25},
+    {"title": "Sketch relevant network and communication diagrams", "estimated_minutes": 20},
+    {"title": "Write and review the final assignment", "estimated_minutes": 45}
+  ],
+  "warnings": []
+}
+```
+
+Every suggestion has a trimmed 2–100 character title and an
+`estimated_minutes` value from 1 through 1,440 or `null`; the field is always
+present in provider output. `warnings` is always present and contains at most five
+nonblank strings of at most 200 characters. Additional fields, malformed JSON,
+refusals, duplicate titles, invalid estimates, or provider output over the
+request-specific capacity are rejected rather than partially returned. Generated
+subtasks that match the parent title, an existing title, or another suggestion
+after case/whitespace/punctuation normalization are rejected. This is deterministic
+exact-title normalization, not semantic-similarity detection.
+
+The approved maximum is eight subtasks per task. Remaining generation capacity is
+`8 - len(existing_subtasks)`: 8, 5, 1, or 0 suggestions when 0, 3, 7, or 8
+subtasks already exist. The remaining capacity is included in generation
+instructions and independently enforced on the response. At full capacity the
+endpoint returns `{"subtasks": [], "warnings": []}` without calling Gemini or
+reserving an AI usage request. Empty capacity is a successful empty result; when
+capacity remains, an empty result means no useful suggestion was returned. The
+separate persistence endpoints must recheck capacity transactionally at save time,
+including concurrent writes.
+
+The endpoint reuses the configured Gemini model, structured JSON schema,
+subprocess-isolated SDK worker, timeout/cancellation cleanup, two-worker bound,
+no-retry policy, and the same per-user sliding-window limiter as text and image
+extraction. All three operations share `AI_REQUESTS_PER_WINDOW` and
+`AI_RATE_WINDOW_SECONDS`; failed provider attempts consume quota, while invalid
+requests and authentication failures do not. Quota is process-local for this
+single-instance MVP. Source fields are framed separately as untrusted JSON data;
+no browsing, tools, function calling, or database access is enabled.
+
+Application errors use safe `detail` and stable `code` fields. Request validation
+retains a sanitized FastAPI-style `detail` list and `code: "invalid_request"`:
+
+| Status | Code | Meaning / suggested UI action |
+| --- | --- | --- |
+| 401 | `invalid_session` | Reauthenticate; keep the task draft and confirmed steps. |
+| 422 | `invalid_request` | Correct the task fields; sensitive input is omitted from errors. |
+| 429 | `ai_usage_limit` | Respect `Retry-After`; retain the draft and allow manual steps. |
+| 502 | `ai_invalid_output`, `ai_refused` | Keep the user's input; offer manual entry and user-initiated retry. |
+| 503 | `ai_not_configured`, `ai_unavailable`, `ai_upstream_quota` | Keep the user's input; explain temporary/manual fallback. |
+| 504 | `ai_timeout` | Keep the user's input; offer manual entry and retry. |
+
+No `404` is expected from breakdown because no persisted parent lookup occurs.
+The response has no task/subtask IDs or provider metadata. This checkout currently
+contains only the breakdown task route; task creation and subtask append APIs are
+separate backend dependencies (BE-03 #5 and BE-04 #6), not implemented by issue #9.
+
+### Frontend handoff for issue #14
+
+**New task:** collect the title, optional description and date; call
+`POST /api/tasks/breakdown` before saving; show the returned suggestions in editable
+review state; let the user accept, edit, or discard them; then send only confirmed
+steps with the separate task-create request. Do not create a task or steps when the
+user discards suggestions. The create API is expected to accept the parent task and
+confirmed `subtasks` atomically (BE-03 #5).
+
+**Existing task:** first load the owned task and its current subtasks; send the
+current parent title, description/date and the exact existing subtask titles to
+`POST /api/tasks/breakdown`; show new suggestions separately so existing steps are
+never replaced; let the user accept, edit, or discard; save confirmed additions
+through the task's separate subtask-append API (BE-04 #6). Re-read the task when
+needed to reconcile a persistence result; the breakdown endpoint itself performs
+no writes.
+
+For both flows, preserve entered data during loading and failures, disable repeat
+submission while a request is pending, and permit manual step entry. Handle `401`,
+`422`, `429`, `502`–`504` using the table above. An empty response is valid and
+should show an empty/manual-entry state rather than an error. If the existing list
+already has eight titles, skip the request or display the full-capacity empty state;
+the backend also returns an empty response without provider use. Estimates are
+editable and may remain blank (`null`). Never present generated content as saved
+until a separate persistence request succeeds.
+
+### Controlled live smoke test
+
+After separate explicit authorization, from `server_api/` with dependencies
+installed and the configured development Gemini model/credentials available, run:
+
+```bash
+python scripts/smoke_breakdown.py --run-live
+```
+
+The runner exercises the authenticated FastAPI endpoint with a disposable SQLite
+database and synthetic records. It first checks that a task at full capacity
+returns an empty response with zero generation attempts. The four generation
+scenarios cover the assignment, existing showcase, one remaining slot, and simple
+charger task. It reports validated responses, latency, provider token usage when
+available, generation-attempt counts, and any upstream HTTP status. A failed case
+stops the sequence. The runner compares database snapshots to verify that the
+synthetic user, session, task, and subtasks are intact, including their timestamps
+and completion states. Review the returned steps manually against issue #9 to
+assess wording, usefulness, and order. The command requires `--run-live` to load
+settings and make requests.

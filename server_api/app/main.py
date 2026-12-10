@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .config import settings
 from .database import init_db
-from .routers import auth, captures
+from .routers import auth, captures, task_breakdown
 
 
 @asynccontextmanager
@@ -39,6 +39,8 @@ app.add_middleware(
 
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(captures.router, prefix=settings.api_prefix)
+# Keep the literal path ahead of any future /api/tasks/{task_id} router.
+app.include_router(task_breakdown.router, prefix=settings.api_prefix)
 
 
 @app.get("/", tags=["health"])

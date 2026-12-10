@@ -30,9 +30,12 @@ logger = logging.getLogger(__name__)
 
 
 class CaptureRoute(APIRoute):
-    """Sanitize capture errors locally without changing auth/global handlers."""
+    """Sanitize AI route errors locally without changing auth/global handlers."""
 
     auth_error_code = None
+    invalid_request_detail = "Invalid request field. Check text and timezone requirements."
+    validation_fields = ("body", "text", "timezone")
+    outcome_label = "capture"
 
     def get_route_handler(self):
         handler = super().get_route_handler()
@@ -48,13 +51,13 @@ class CaptureRoute(APIRoute):
                 for error in exc.errors():
                     # Unknown JSON keys can themselves contain capture secrets.
                     loc = [
-                        part if isinstance(part, int) or part in ("body", "text", "timezone")
+                        part if isinstance(part, int) or part in self.validation_fields
                         else "field"
                         for part in error["loc"]
                     ]
                     details.append({
                         "loc": loc,
-                        "msg": "Invalid request field. Check text and timezone requirements.",
+                        "msg": self.invalid_request_detail,
                         "type": error["type"],
                     })
                 return JSONResponse(
@@ -78,7 +81,10 @@ class CaptureRoute(APIRoute):
                     )
                 raise
             finally:
-                logger.info("capture outcome=%s latency_ms=%d", outcome, (monotonic() - started) * 1000)
+                logger.info(
+                    "%s outcome=%s latency_ms=%d", self.outcome_label, outcome,
+                    (monotonic() - started) * 1000,
+                )
 
         return safe_handler
 
