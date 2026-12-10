@@ -30,11 +30,9 @@ venv/
 .coverage
 htmlcov/
 
-# Local backend data and databases
+# Local backend data
 /server_api/data/
 *.db
-*.sqlite
-*.sqlite3
 
 # Logs
 logs/

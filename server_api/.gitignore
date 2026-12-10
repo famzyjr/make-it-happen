@@ -30,11 +30,9 @@ ENV/
 .env.*
 !.env.example
 
-# Local database
+# Local data
 data/
 *.db
-*.sqlite
-*.sqlite3
 
 # Testing and tooling
 .pytest_cache/
