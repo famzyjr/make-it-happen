@@ -1,9 +1,12 @@
+const DEFAULT_API_BASE_URL = "http://localhost:8000";
 
-const API_BASE_URL = import.meta.env.VITE_API_URL;
+// The base URL must not end with a slash because service paths start with one.
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL || DEFAULT_API_BASE_URL
+).replace(/\/+$/, "");
 
 export const TOKEN_KEY = "make-it-happen-token";
 
-console.log("API URL:", API_BASE_URL);
 export async function apiRequest(endpoint, options = {}) {
   const token = options.token ?? localStorage.getItem(TOKEN_KEY);
 
@@ -11,7 +14,7 @@ export async function apiRequest(endpoint, options = {}) {
     ...options.headers,
   };
 
-  if (options.body) {
+  if (options.body && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -19,10 +22,18 @@ export async function apiRequest(endpoint, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      "Unable to reach the server. Check your connection and try again."
+    );
+  }
 
   // Logout returns 204, which has no response body.
   if (response.status === 204) {
@@ -35,19 +46,19 @@ export async function apiRequest(endpoint, options = {}) {
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-  let message = data?.detail || data?.message;
+    let message = data?.detail || data?.message;
 
-  if (Array.isArray(message)) {
-    message = message.map((item) => item.msg).join(", ");
+    if (Array.isArray(message)) {
+      message = message.map((item) => item.msg).join(", ");
+    }
+
+    const error = new Error(
+      message || `Request failed with status ${response.status}`
+    );
+
+    error.status = response.status;
+    throw error;
   }
-
-  const error = new Error(
-    message || `Request failed with status ${response.status}`
-  );
-
-  error.status = response.status;
-  throw error;
-}
 
   return data;
 }

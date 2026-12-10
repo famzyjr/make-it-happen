@@ -108,8 +108,10 @@ Open `http://localhost:5173`, then create an account or sign in.
    `POST /api/auth/register`.
 2. The login form posts the email and password to `POST /api/auth/login`.
 3. The API returns a bearer token and the public user record.
-4. The frontend stores both in `localStorage` under `make-it-happen-auth`.
-5. On refresh, the frontend calls `GET /api/auth/me` to validate the token.
+4. The frontend stores the bearer token in `localStorage` under
+   `make-it-happen-token`.
+5. On refresh, the frontend calls `GET /api/auth/me` to restore the user and
+   validate the token.
 6. Protected routes redirect unauthenticated visitors to `/login`.
 7. Signing out revokes the session on the server and clears local storage.
 
