@@ -58,6 +58,7 @@ Create `server_api/.env` from `server_api/.env.example`:
 ```env
 APP_NAME=server_api
 ENVIRONMENT=development
+API_PREFIX=/api
 CORS_ORIGINS=http://localhost:5173
 DATABASE_PATH=data/app.db
 SESSION_EXPIRE_DAYS=7
@@ -67,15 +68,47 @@ SESSION_EXPIRE_DAYS=7
 | --- | --- | --- |
 | `APP_NAME` | `server_api` | Name shown in the API docs |
 | `ENVIRONMENT` | `development` | Environment label returned by `/health` |
+| `API_PREFIX` | `/api` | Prefix for authentication and domain routes |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
 | `DATABASE_PATH` | `data/app.db` | SQLite file; relative paths resolve from `server_api/` |
-| `SESSION_EXPIRE_DAYS` | `7` | Login session lifetime in days |
+| `SESSION_EXPIRE_DAYS` | `7` | Lifetime in days for newly issued sessions |
 
-Use a comma-separated list for multiple origins:
+For local development, set `CORS_ORIGINS=http://localhost:5173`. To allow
+multiple frontend deployments, list each browser origin explicitly.
 
 ```env
-CORS_ORIGINS=http://localhost:5173,https://your-frontend.com
+CORS_ORIGINS=http://localhost:5173,https://your-frontend.vercel.app
 ```
+
+Use each browser's serialized origin: HTTP or HTTPS, a host and its optional
+port. Surrounding whitespace and trailing slashes are stripped. Wildcards,
+paths, queries, fragments and user information are rejected at startup. An empty
+setting allows no cross-origin browsers. Origin matching includes the scheme
+and port. Restart the API after changing its environment.
+
+For the production Railway service, mount persistent storage at `/data` and run
+a single backend instance. Replace the example Vercel origin below with the
+actual frontend origin.
+
+```env
+ENVIRONMENT=production
+API_PREFIX=/api
+CORS_ORIGINS=https://your-frontend.vercel.app
+DATABASE_PATH=/data/make_it_happen.db
+SESSION_EXPIRE_DAYS=7
+```
+
+Set the frontend's build-time `VITE_API_URL` to `http://localhost:8000`
+locally or to the public HTTPS Railway base URL in production. Use the base
+without a trailing slash or `/api`; the client service paths already supply
+`/api`. Rebuild the frontend after changing this setting.
+
+The API answers browser `OPTIONS` preflights without a session. The browser
+must receive its exact origin in `Access-Control-Allow-Origin` and permission
+for the requested method and headers, including `Authorization` and
+`Content-Type` when requested. The browser can also read AI rate-limit
+`Retry-After` headers from allowed origins. Actual protected requests need a
+valid bearer session.
 
 ## API endpoints
 
@@ -91,6 +124,13 @@ All auth routes are prefixed with `/api`.
 | `POST` | `/api/auth/logout` | Bearer | Revoke the current session |
 
 ### Register
+
+Submit a name of 2–60 characters after trimming, a valid email of at most 254
+characters after trimming and lowercasing, and a password of 8–128 characters
+with at least one ASCII uppercase letter and one ASCII digit. Password whitespace
+is preserved. An existing normalized email returns `409`, including when
+two registrations arrive concurrently. The account and initial session are
+committed together before the API returns `201`.
 
 ```http
 POST /api/auth/register
@@ -130,7 +170,10 @@ Content-Type: application/json
 }
 ```
 
-Response `200` uses the same shape as register.
+Response `200` uses the same shape as register and starts a separate session.
+Login accepts a submitted email of 3–254 characters, then trims and lowercases
+it. The password can be 1–128 characters and keeps its original whitespace.
+Wrong passwords and unknown accounts both return `401` with the same error.
 
 ### Current user
 
@@ -139,6 +182,12 @@ GET /api/auth/me
 Authorization: Bearer <access_token>
 ```
 
+Response `200` contains the public user object (`id`, `name`, `email`,
+`created_at`). This request can verify a restored session. Send the opaque
+token as a bearer credential on protected requests. The API rejects a token at
+its expiration timestamp and afterward. Expired session rows are retained in
+SQLite. Physical cleanup is deferred.
+
 ### Logout
 
 ```http
@@ -146,18 +195,21 @@ POST /api/auth/logout
 Authorization: Bearer <access_token>
 ```
 
-Returns `204 No Content`. The token is invalid immediately afterward.
+Returns an empty `204 No Content` after the session revocation commits.
+Requests using the revoked token then receive `401`, including repeated
+logout. Other sessions remain valid.
 
 ### Errors
 
 | Status | Meaning |
 | --- | --- |
-| `401` | Missing, invalid, or expired session; wrong login credentials |
+| `401` | Missing, invalid, expired or revoked session, or invalid credentials |
 | `409` | Email already registered |
-| `422` | Request validation failed (name, email, or password rules) |
+| `422` | Invalid registration or login request |
 
-Password rules match the frontend: at least 8 characters, one uppercase letter,
-and one number.
+Authentication validation errors return a `detail` array with field
+locations, messages and error types (`loc`, `msg`, `type`). Submitted
+values and request bodies are omitted, including for malformed JSON.
 
 ## Database
 
