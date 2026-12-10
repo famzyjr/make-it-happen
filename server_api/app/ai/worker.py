@@ -10,6 +10,7 @@ from google.genai import errors, types
 from pydantic import ValidationError
 
 from .errors import AIError
+from .worker_input import ImagePart, read_worker_input
 
 
 class SDKWorker:
@@ -21,12 +22,17 @@ class SDKWorker:
         self.client_factory = client_factory
 
     async def generate_json(
-        self, *, system_instruction: str, content: str, schema: dict[str, Any]
+        self, *, system_instruction: str, content: str, schema: dict[str, Any],
+        image: ImagePart | None = None,
     ) -> str:
         key = self.settings.gemini_api_key.get_secret_value().strip()
         if not key:
             raise AIError("ai_not_configured")
         try:
+            contents = content if image is None else [
+                types.Part.from_text(text=content),
+                types.Part.from_bytes(data=image.data, mime_type=image.mime_type),
+            ]
             with self.client_factory(
                 api_key=key,
                 vertexai=False,
@@ -40,7 +46,7 @@ class SDKWorker:
                     self.on_attempt()
                     response = await async_client.models.generate_content(
                         model=self.settings.ai_model,
-                        contents=content,
+                        contents=contents,
                         config=types.GenerateContentConfig(
                             system_instruction=system_instruction,
                             response_mime_type="application/json",
@@ -109,11 +115,11 @@ def main() -> None:
 
     worker = None
     try:
-        data = json.loads(sys.stdin.buffer.read(262145))
+        data, image = read_worker_input(sys.stdin.buffer)
         config = SimpleNamespace(**data.pop("settings"))
         config.gemini_api_key = SecretStr(config.gemini_api_key)
         worker = SDKWorker(config, on_attempt=lambda: emit({"event": "generation_started"}))
-        result = asyncio.run(worker.generate_json(**data))
+        result = asyncio.run(worker.generate_json(**data, image=image))
         emit({"result": result, "usage": worker.usage})
     except AIError as exc:
         emit({"code": exc.code, "upstream_status": worker.upstream_status if worker else None})

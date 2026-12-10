@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from ..config import Settings
 from .errors import AIError, ERRORS
+from .worker_input import IMAGE_MIME_TYPES, MAX_INLINE_IMAGE_BYTES, MAX_WORKER_HEADER_BYTES, ImagePart
 
 # Single-instance MVP: retained until the OS process has actually exited/reaped.
 # Never queue unbounded initialization jobs after client cancellation.
@@ -19,7 +20,8 @@ _JOBS: set[asyncio.Task] = set()
 
 class StructuredProvider(Protocol):
     async def generate_json(
-        self, *, system_instruction: str, content: str, schema: dict[str, Any]
+        self, *, system_instruction: str, content: str, schema: dict[str, Any],
+        image: ImagePart | None = None,
     ) -> str: ...
 
 
@@ -31,7 +33,8 @@ class GeminiProvider:
         self.last_upstream_status = None
 
     async def generate_json(
-        self, *, system_instruction: str, content: str, schema: dict[str, Any]
+        self, *, system_instruction: str, content: str, schema: dict[str, Any],
+        image: ImagePart | None = None,
     ) -> str:
         key = self.settings.gemini_api_key.get_secret_value().strip()
         if not key:
@@ -71,8 +74,20 @@ class GeminiProvider:
                     },
                     "system_instruction": system_instruction, "content": content, "schema": schema,
                 }
-                process.stdin.write(json.dumps(payload).encode())
+                if image is not None:
+                    if image.mime_type not in IMAGE_MIME_TYPES or not 0 < len(image.data) <= MAX_INLINE_IMAGE_BYTES:
+                        raise AIError("ai_unavailable")
+                    payload["image"] = {"mime_type": image.mime_type, "size": len(image.data)}
+                header = json.dumps(payload).encode() + b"\n"
+                if len(header) > MAX_WORKER_HEADER_BYTES:
+                    raise AIError("ai_unavailable")
+                process.stdin.write(header)
                 await process.stdin.drain()
+                if image is not None:
+                    # Bounded writes keep the pipe buffer small and yield for cancellation.
+                    for offset in range(0, len(image.data), 65536):
+                        process.stdin.write(image.data[offset:offset + 65536])
+                        await process.stdin.drain()
                 process.stdin.close()
                 # One start marker and one final result only. Bound IPC output.
                 message = json.loads(await process.stdout.readline())
