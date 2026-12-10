@@ -405,7 +405,8 @@ success/empty examples, sanitized 422s, and every AI error code.
 
 ```python
 async def generate_json(
-    *, system_instruction: str, content: str, schema: dict[str, Any]
+    *, system_instruction: str, content: str, schema: dict[str, Any],
+    image: ImagePart | None = None,
 ) -> str: ...
 ```
 
@@ -423,11 +424,9 @@ grant database access to a model.
 For #9, supply a dedicated breakdown system prompt and schema to the same provider,
 then independently validate the returned JSON with that feature's Pydantic model.
 Reuse the common limiter and error type without adding persistence to generation.
-For #10, reuse `ExtractionResponse` and error handling; extend the adapter's content
-boundary with a narrow typed image part when that issue implements validated
-JPEG/PNG input. Text-only content is intentional here: image/PDF processing and
-file endpoints are not implemented. No speculative media abstraction is required
-to add native SDK parts later.
+Image extraction uses the same response validator and limiter. The optional
+`ImagePart` carries normalized JPEG or PNG bytes and their decoded MIME type.
+Text callers can continue passing the three original arguments.
 
 Official references checked for this integration:
 [Gemini documentation](https://ai.google.dev/gemini-api/docs),
@@ -525,6 +524,155 @@ unchanged; AI schemas, errors, prompts and limiter live under `app/ai/`.
 The frontend handoff is prepared above. Local checkpoint and master-integration
 commits were authorized for the correction exercise. GitHub issue updates,
 notifications, pushes and PR creation remain outside this exercise.
+
+## AI image extraction (issue #10)
+
+`POST /api/captures/extract-file` takes `multipart/form-data` with a `file` and
+a `timezone` such as `Africa/Lagos`. Send the same bearer session used by
+`POST /api/captures/extract`. The endpoint supports single-frame JPEG and PNG
+images up to **5,000,000 bytes** and **16,000,000 decoded pixels** (width × height).
+The backend checks the decoded format and dimensions. It allows 16 KiB beyond
+the file limit for multipart overhead. Requests use the per-user text extraction
+allowance, including authenticated requests rejected during image validation.
+
+The response is the text extraction envelope with up to five editable drafts.
+Dates are local `YYYY-MM-DD` values or `null`. The backend supplies the current
+reference date in the submitted timezone for relative dates. A successful image
+with no actionable responsibilities returns HTTP 200 with
+`{"drafts":[],"warnings":[]}`, or with a warning when the image is unreadable.
+Reviewable results and their warnings are transient.
+
+### Frontend handoff for issue #16
+
+```js
+const form = new FormData();
+form.append("file", selectedFile);
+form.append("timezone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+const response = await fetch(`${apiOrigin}/api/captures/extract-file`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${token}` },
+  body: form,
+  signal: abortController.signal,
+});
+const result = await response.json();
+```
+
+Let the browser generate the multipart `Content-Type` and boundary. The common
+API wrapper should preserve bearer authentication and leave its JSON header
+and serializer off for `FormData`. The [#16 issue](https://github.com/famzyjr/make-it-happen/issues/16)
+tracks the upload and review experience.
+
+Example HTTP 200 response
+
+```json
+{
+  "drafts": [
+    {
+      "title": "Submit network assignment",
+      "description": "Include the required diagrams.",
+      "due_date": "2026-12-10",
+      "warnings": []
+    }
+  ],
+  "warnings": []
+}
+```
+
+Image extraction errors use a safe `{"detail":"…","code":"…"}` envelope. Use the
+status as a fallback for infrastructure responses without an application code.
+
+| HTTP | Code | Frontend handling |
+| --- | --- | --- |
+| 401 | `invalid_session` | Keep the file selection and ask the user to sign in again. The response includes `WWW-Authenticate: Bearer`. |
+| 413 | `capture_file_too_large` | Ask for a file of 5 MB or less. |
+| 413 | `capture_image_too_large` | Ask for an image of 16 megapixels or less. |
+| 415 | `capture_unsupported_image` | Ask for a single-frame JPEG or PNG. |
+| 422 | `capture_invalid_multipart` | Check the field names and browser-generated boundary. |
+| 422 | `capture_invalid_timezone` | Use a valid IANA timezone. |
+| 422 | `capture_invalid_image` | Ask the user to select a complete, readable copy. |
+| 429 | `ai_usage_limit` | Keep the selection and wait for the `Retry-After` interval before retrying. |
+| 502 | `ai_invalid_output`, `ai_refused` | Offer manual entry or let the user retry with a clearer image. |
+| 503 | `ai_not_configured`, `ai_unavailable`, `ai_upstream_quota` | Offer manual entry. For temporary failures allow a user-initiated retry later. |
+| 504 | `ai_timeout` | Preserve the selection and offer a user-initiated retry or manual entry. |
+
+During upload and extraction, show a loading state and prevent duplicate
+submission. Use `AbortController` on cancel or replacement and ignore any stale
+response. A cancelled browser request may already have consumed a quota slot.
+Release any preview object URL when the selection is cleared or replaced.
+For a 200 with no drafts, show the empty state and any warnings. Pass successful
+drafts to the existing text-extraction review interface, with editable fields and
+plain-text warnings. Send only drafts that the user explicitly confirms to the
+separate task-create endpoint.
+
+`/docs` and `/openapi.json` describe the multipart fields, bearer scheme, limits,
+success and empty examples, and error codes.
+
+### Processing and lifecycle
+
+Authentication and the shared quota check run before multipart parsing.
+The parser bounds total bytes and file bytes during streaming and allows up to
+90 seconds to receive the multipart body. An incomplete upload returns
+`capture_invalid_multipart`. It closes
+temporary spools on success, parser failure and incomplete uploads. Pillow
+checks the decoded format and pixel count, rejects damaged or animated inputs,
+applies EXIF orientation, and re-encodes pixels without EXIF or other source
+metadata. PNG stays lossless at full resolution where it fits the inline budget.
+JPEG uses quality 92 with full chroma resolution. Large re-encodes are reduced
+in dimensions only if needed to fit the 14 MB inline-image cap.
+
+Up to two uploads can be parsed or normalized simultaneously. Pillow runs off
+the API event loop and keeps its slot until decoding finishes, even if the
+awaiting task is cancelled. The existing two Gemini worker slots are separate and
+shared by text and image. Stdin carries a size-bounded JSON header followed by
+exact-length binary image bytes, with pipe backpressure between chunks. Only
+the SDK's outbound request base64-encodes the image. The worker sends a native
+inline image part with the shared structured-output configuration and closes
+the SDK clients on normal completion. Timeout or task cancellation kills a
+running worker and retains its slot until reaping. The configured model,
+single-attempt policy, and provider error translation apply to either endpoint.
+[Gemini inline image input](https://ai.google.dev/gemini-api/docs/generate-content/image-understanding)
+
+Upload bytes and generated drafts are transient. Automated persistence checks
+use the production SQLite schema and verify that task, subtask, user and session
+records are unchanged during valid-session success and failure scenarios, with
+no transaction open while the provider runs. Existing expired-session cleanup
+continues during authentication.
+
+### Controlled live verification for images
+
+From `server_api`, generate the four synthetic fixtures offline into a fresh
+directory. This command does not load provider settings.
+
+```bash
+python scripts/smoke_ai.py --write-image-fixtures /tmp/mih-ai03-fixtures
+```
+
+Only after approval, use the configured development Gemini model and credentials
+and run the four-request service-level smoke:
+
+```bash
+python scripts/smoke_ai.py --run-live --images
+```
+
+| Fixture | Human review expectation |
+| --- | --- |
+| `explicit.jpg` | One task to submit the Digital Computer Networks assignment on 2026-12-10. The diagrams requirement belongs with that task. |
+| `multiple.png` | Separate project-report submission and replacement-charger purchase drafts. Only the submission is due tomorrow in Africa/Lagos, using the report's reference date. |
+| `ambiguous.png` | One task to send the revised presentation, with a null deadline and a warning explaining the uncertain timing. |
+| `no_action.png` | An empty drafts list. |
+
+Compare each draft's responsibility, supporting details, date association and
+warnings to the source. Equivalent wording is acceptable. The automated checks
+verify draft counts and dates and flag a missing ambiguity warning. The JSON
+report includes the validated synthetic response, latency and generation count
+per run. Missing configuration, upstream quota, outage or timeout stops the
+remaining cases. There are no automatic retries, model switches or additional
+judge calls. Use the service-level run for the four-case budget. A separate
+HTTP smoke through `/docs` would use additional approved budget and a disposable
+development database. Live image understanding and hosted upload limits remain
+pending verification.
+
 ## Task and subtask schema (BE-02)
 
 Startup adds `tasks`, `subtasks`, and their indexes using `CREATE ... IF NOT

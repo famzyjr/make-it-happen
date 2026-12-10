@@ -1,14 +1,19 @@
 import asyncio
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
+from PIL import Image
 import pytest
 
 from app.ai.errors import AIError
 from app.ai.schemas import ExtractionResponse
-from scripts.smoke_ai import SCENARIOS, semantic_failures, verify
+from scripts import smoke_images
+from scripts.smoke_ai import SCENARIOS, has_deadline_warning, semantic_failures, verify
 
 REFERENCE = datetime(2026, 12, 9, 23, 30, tzinfo=timezone.utc)
 TOMORROW = "2026-12-11"  # Dec 10 local reference date, not the old frozen Dec 8.
@@ -47,6 +52,9 @@ class FakeService:
         if isinstance(response, AIError):
             raise response
         return response
+
+    async def extract_image(self, image, timezone):
+        return await self.extract(SimpleNamespace(image=image, timezone=timezone))
 
 
 def test_all_scenarios_responses_reference_and_budget():
@@ -170,3 +178,62 @@ def test_offline_replay_of_five_actual_live_responses():
         assert observed["input"] == text
         response = ExtractionResponse.model_validate(observed["response"])
         assert semantic_failures(name, response, tomorrow) == []
+
+
+def test_image_smoke_fixtures_expected_dates_and_counts():
+    service = FakeService([
+        result(draft("Turn in the Digital Computer Networks assignment", "2026-12-10", "Add relevant diagrams.")),
+        result(draft("Purchase a new charger"), draft("Submit the report", TOMORROW)),
+        result(draft("Send the revised presentation", warnings=["No precise date was stated."])),
+        result(),
+    ])
+    report = asyncio.run(verify(service, REFERENCE, "synthetic-model", total_budget=4, images=True))
+    expected = smoke_images.scenarios(TOMORROW)
+    assert report["automatic_pass"]
+    assert report["extraction_attempts"] == report["generation_attempts"] == 4
+    assert report["remaining_generation_budget"] == 0
+    assert [case["fixture"] for case in report["scenarios"]] == [scenario.filename for scenario in expected]
+    assert [case["input"] for case in report["scenarios"]] == [scenario.text for scenario in expected]
+    assert all(case["latency_seconds"] >= 0 for case in report["scenarios"])
+    assert "deadline associations" in report["manual_semantic_assessment"]
+    for call, scenario in zip(service.calls, expected, strict=True):
+        assert call.timezone == "Africa/Lagos"
+        with Image.open(BytesIO(call.image.data)) as image:
+            assert image.format == scenario.image_format
+            assert image.size == (1200, 420)
+
+
+def test_image_smoke_checked_results_and_early_fatal_stop():
+    service = FakeService([result(draft("Assignment without date")), AIError("ai_upstream_quota")])
+    report = asyncio.run(verify(service, REFERENCE, "synthetic-model", total_budget=4, images=True))
+    assert len(service.calls) == 2
+    assert [case["status"] for case in report["scenarios"]] == ["failed", "failed", "skipped", "skipped"]
+    assert report["scenarios"][0]["failures"] == ["Extracted deadlines do not match the expected dates."]
+    assert report["scenarios"][1]["code"] == report["scenarios"][2]["reason"] == "ai_upstream_quota"
+    assert report["generation_attempts"] == 2
+    assert report["remaining_generation_budget"] == 2
+    assert not report["automatic_pass"]
+
+
+def test_image_smoke_writes_fixtures_offline_and_requires_live_flag(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "smoke_ai.py"
+    command = [sys.executable, str(script)]
+    result = subprocess.run(command + ["--images"], text=True, capture_output=True, timeout=10)
+    assert result.returncode == 2
+    assert "No request was made" in result.stderr
+    result = subprocess.run(command + ["--write-image-fixtures", str(tmp_path)],
+                            text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert sorted(file.name for file in tmp_path.iterdir()) == [
+        "ambiguous.png", "explicit.jpg", "multiple.png", "no_action.png",
+    ]
+
+
+@pytest.mark.parametrize("warning,expected", [
+    ("No precise date was stated.", True),
+    ("The due date cannot be determined.", True),
+    ("The relevant diagrams were unclear.", False),
+    ("The deadline is December 10.", False),
+])
+def test_image_smoke_requires_deadline_uncertainty(warning, expected):
+    assert has_deadline_warning([warning]) is expected

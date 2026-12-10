@@ -31,6 +31,7 @@ with patch("google.genai.Client", side_effect=AssertionError("Startup must not c
         assert client.get("/").status_code == 200
         assert client.get("/api/auth/me").status_code == 401
         assert "/api/captures/extract" in client.get("/openapi.json").json()["paths"]
+        assert "/api/captures/extract-file" in client.get("/openapi.json").json()["paths"]
 print("startup verified")
 '''
     result = subprocess.run(

@@ -1,6 +1,7 @@
 """Production adapter checks using fake SDK clients and actual SDK mock transport."""
 
 import asyncio
+from base64 import b64decode
 import json
 import logging
 
@@ -13,6 +14,7 @@ from pydantic import SecretStr
 from app.ai.errors import AIError
 from app.ai.worker import SDKWorker as GeminiProvider
 from app.ai.schemas import ExtractionResponse
+from app.ai.worker_input import ImagePart
 from app.config import settings
 
 RAW = '{"drafts": [], "warnings": []}'
@@ -72,10 +74,11 @@ def provider(sdk, **overrides):
     return GeminiProvider(config, client_factory=sdk.factory)
 
 
-async def generate(adapter):
+async def generate(adapter, **kwargs):
     return await adapter.generate_json(
         system_instruction="trusted instructions", content="SYNTHETIC_CAPTURE_SECRET",
         schema=ExtractionResponse.model_json_schema(),
+        **kwargs,
     )
 
 
@@ -157,7 +160,11 @@ def test_missing_key_does_not_construct_client():
     (200, None), (200, "ai_invalid_output"),
     (429, "ai_upstream_quota"), (503, "ai_unavailable"),
 ])
-def test_real_sdk_serialization_and_single_transport_attempt(status, expected, caplog):
+@pytest.mark.parametrize("image", [
+    None, ImagePart(b"synthetic PNG fixture bytes\x00\xff", "image/png"),
+    ImagePart(b"synthetic JPEG fixture bytes\xff\xd8", "image/jpeg"),
+], ids=["text", "png", "jpeg"])
+def test_real_sdk_serialization_and_single_transport_attempt(status, expected, caplog, image):
     requests = []
     def transport(request):
         requests.append(request)
@@ -184,9 +191,9 @@ def test_real_sdk_serialization_and_single_transport_attempt(status, expected, c
                 )
                 if expected:
                     with pytest.raises(AIError, match=expected):
-                        await generate(adapter)
+                        await generate(adapter, image=image)
                 else:
-                    assert await generate(adapter) == RAW
+                    assert await generate(adapter, image=image) == RAW
     with caplog.at_level(logging.DEBUG):
         asyncio.run(run())
     assert len(requests) == 1
@@ -195,6 +202,15 @@ def test_real_sdk_serialization_and_single_transport_attempt(status, expected, c
     assert body["generationConfig"]["responseMimeType"] == "application/json"
     assert body["generationConfig"]["responseJsonSchema"]["properties"]["drafts"]["maxItems"] == 5
     assert body["generationConfig"]["maxOutputTokens"] == 4096
+    parts = body["contents"][0]["parts"]
+    assert parts[0]["text"] == "SYNTHETIC_CAPTURE_SECRET"
+    if image is None:
+        assert len(parts) == 1
+    else:
+        assert len(parts) == 2
+        inline = parts[1]["inlineData"]
+        assert inline["mime_type"] == image.mime_type
+        assert b64decode(inline["data"], altchars=b"-_", validate=True) == image.data
     assert not body.get("tools")
     for secret in ("SYNTHETIC_API_SECRET", "SYNTHETIC_CAPTURE_SECRET", "SYNTHETIC_PROVIDER_SECRET"):
         assert secret not in caplog.text
