@@ -1,16 +1,26 @@
 
 import { useState } from "react";
 import { Plus, ListTodo } from "lucide-react";
+
 import { useTasks } from "../../context/TaskContext";
 import AddTaskModal from "./AddTaskModal";
 import TaskCard from "./TaskCard";
 
 export default function TaskManagement() {
-  const { tasks, addTask, updateTask, deleteTask, toggleTask } = useTasks();
+  const {
+    tasks,
+    addTask,
+    updateTask,
+    deleteTask,
+    toggleTask,
+    isTasksLoading,
+    taskError,
+  } = useTasks();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [filter, setFilter] = useState("All");
+  const [actionError, setActionError] = useState("");
 
   const filteredTasks = tasks.filter((task) => {
     if (filter === "All") return true;
@@ -18,32 +28,58 @@ export default function TaskManagement() {
   });
 
   function openCreateModal() {
+    setActionError("");
     setEditingTask(null);
     setIsModalOpen(true);
   }
 
   function openEditModal(task) {
+    setActionError("");
     setEditingTask(task);
     setIsModalOpen(true);
   }
 
-  function handleSubmit(values) {
-    if (editingTask) {
-      updateTask(editingTask.id, values);
-    } else {
-      addTask(values);
-    }
+  async function handleSubmit(values) {
+    setActionError("");
 
-    setIsModalOpen(false);
-    setEditingTask(null);
+    try {
+      if (editingTask) {
+        await updateTask(editingTask.id, values);
+      } else {
+        await addTask(values);
+      }
+
+      setIsModalOpen(false);
+      setEditingTask(null);
+    } catch (error) {
+      setActionError(error.message || "Unable to save your task.");
+    }
   }
 
-  function handleDelete(id) {
+  async function handleDelete(id) {
     const confirmed = window.confirm(
       "Are you sure you want to delete this task?"
     );
 
-    if (confirmed) deleteTask(id);
+    if (!confirmed) return;
+
+    setActionError("");
+
+    try {
+      await deleteTask(id);
+    } catch (error) {
+      setActionError(error.message || "Unable to delete this task.");
+    }
+  }
+
+  async function handleToggle(id) {
+    setActionError("");
+
+    try {
+      await toggleTask(id);
+    } catch (error) {
+      setActionError(error.message || "Unable to update this task.");
+    }
   }
 
   return (
@@ -64,12 +100,21 @@ export default function TaskManagement() {
         <button
           type="button"
           onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600600"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
         >
           <Plus size={18} aria-hidden="true" />
           Add a task
         </button>
       </div>
+
+      {(taskError || actionError) && (
+        <p
+          role="alert"
+          className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
+        >
+          {actionError || taskError}
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-2" aria-label="Filter tasks">
         {["All", "Pending", "In progress", "Completed"].map((item) => (
@@ -78,7 +123,7 @@ export default function TaskManagement() {
             type="button"
             onClick={() => setFilter(item)}
             aria-pressed={filter === item}
-            className={`rounded-full px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600600 ${
+            className={`rounded-full px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
               filter === item
                 ? "bg-brand-500 text-white"
                 : "bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-50"
@@ -89,43 +134,59 @@ export default function TaskManagement() {
         ))}
       </div>
 
-      <p className="text-sm text-gray-500" aria-live="polite">
-        Showing {filteredTasks.length} {filteredTasks.length === 1 ? "task" : "tasks"}
-      </p>
-
-      {filteredTasks.length > 0 ? (
-        <div className="space-y-3">
-          {filteredTasks.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              onToggle={toggleTask}
-              onEdit={openEditModal}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
+      {isTasksLoading ? (
+        <p className="py-10 text-center text-sm text-gray-500" role="status">
+          Loading your tasks...
+        </p>
       ) : (
-        <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
-          <ListTodo size={30} className="mx-auto text-gray-400" aria-hidden="true" />
-          <h3 className="mt-3 font-semibold text-gray-900">
-            No tasks found
-          </h3>
-          <p className="mt-1 text-sm text-gray-500">
-            {filter === "All"
-              ? "Create your first task to get started."
-              : `You don't have any ${filter.toLowerCase()} tasks.`}
+        <>
+          <p className="text-sm text-gray-500" aria-live="polite">
+            Showing {filteredTasks.length}{" "}
+            {filteredTasks.length === 1 ? "task" : "tasks"}
           </p>
-          {filter === "All" && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="mt-4 text-sm font-semibold text-brand-600600 hover:text-brand-600700 focus-visible:outline-2 focus-visible:outline-brand-600600"
-            >
-              Create a task
-            </button>
+
+          {filteredTasks.length > 0 ? (
+            <div className="space-y-3">
+              {filteredTasks.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  onToggle={handleToggle}
+                  onEdit={openEditModal}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
+              <ListTodo
+                size={30}
+                className="mx-auto text-gray-400"
+                aria-hidden="true"
+              />
+
+              <h3 className="mt-3 font-semibold text-gray-900">
+                No tasks found
+              </h3>
+
+              <p className="mt-1 text-sm text-gray-500">
+                {filter === "All"
+                  ? "Create your first task to get started."
+                  : `You don't have any ${filter.toLowerCase()} tasks.`}
+              </p>
+
+              {filter === "All" && (
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="mt-4 text-sm font-semibold text-brand-600 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-brand-600"
+                >
+                  Create a task
+                </button>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
 
       <AddTaskModal

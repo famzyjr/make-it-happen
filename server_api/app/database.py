@@ -1,4 +1,5 @@
-"""SQLite connection helpers and schema initialization."""
+
+"""PostgreSQL connection helpers and schema initialization."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -8,6 +9,11 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from .config import settings
+
+
+# Used by the task and other persistence modules.
+DatabaseError = psycopg.Error
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -33,9 +39,13 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
 
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY NOT NULL,
-    user_id INTEGER NOT NULL REFERENCES users (id),
-    title TEXT NOT NULL CHECK (length(title) BETWEEN 2 AND 100 AND title = trim(title)),
-    description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+    user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    title TEXT NOT NULL CHECK (
+        length(title) BETWEEN 2 AND 100
+        AND title = trim(title)
+    ),
+    description TEXT NOT NULL DEFAULT ''
+        CHECK (length(description) <= 500),
     category TEXT NOT NULL DEFAULT 'personal'
         CHECK (
             category IN (
@@ -59,7 +69,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_date TEXT,
     estimated_minutes INTEGER CHECK (
         estimated_minutes IS NULL OR
-        (typeof(estimated_minutes) = 'integer' AND estimated_minutes BETWEEN 1 AND 1440)
+        estimated_minutes BETWEEN 1 AND 1440
     ),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -72,19 +82,22 @@ CREATE INDEX IF NOT EXISTS idx_tasks_user_created_id
 CREATE TABLE IF NOT EXISTS subtasks (
     id TEXT PRIMARY KEY NOT NULL,
     task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
-    title TEXT NOT NULL CHECK (length(title) BETWEEN 2 AND 100 AND title = trim(title)),
+    title TEXT NOT NULL CHECK (
+        length(title) BETWEEN 2 AND 100
+        AND title = trim(title)
+    ),
     estimated_minutes INTEGER CHECK (
         estimated_minutes IS NULL OR
-        (typeof(estimated_minutes) = 'integer' AND estimated_minutes BETWEEN 1 AND 1440)
+        estimated_minutes BETWEEN 1 AND 1440
     ),
-    position INTEGER NOT NULL CHECK (typeof(position) = 'integer'),
+    position INTEGER NOT NULL,
     completed_at TEXT,
     UNIQUE (task_id, position)
 );
 
 CREATE TABLE IF NOT EXISTS schedules (
     id TEXT PRIMARY KEY NOT NULL,
-    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     title TEXT NOT NULL CHECK (
         length(title) BETWEEN 2 AND 100
         AND title = trim(title)
@@ -103,24 +116,17 @@ CREATE INDEX IF NOT EXISTS idx_schedules_user_date
 
 
 def connect() -> Connection:
-    """Open a new PostgreSQL connection with dictionary rows."""
+    """Open a PostgreSQL connection with dictionary rows."""
 
-    settings.database_file.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(
-        settings.database_file,
-        timeout=10,
-        check_same_thread=False,
+    return psycopg.connect(
+        settings.database_url,
+        row_factory=dict_row,
     )
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
-    connection.execute("PRAGMA busy_timeout = 5000")
-    return connection
 
 
 @contextmanager
 def db_session() -> Iterator[Connection]:
-    """Provide a transactional connection for scripts and startup tasks."""
+    """Provide a transactional PostgreSQL connection."""
 
     connection = connect()
 
@@ -147,8 +153,8 @@ def init_db() -> None:
     """Create the tables needed by the application."""
 
     with db_session() as connection:
-        # psycopg uses the extended protocol, which only allows one statement per call.
         for statement in SCHEMA.split(";"):
             statement = statement.strip()
+
             if statement:
                 connection.execute(statement)
