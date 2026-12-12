@@ -1,3 +1,4 @@
+
 """FastAPI application entry point."""
 
 from contextlib import asynccontextmanager
@@ -8,7 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .config import settings
 from .database import init_db
-from .routers import auth, captures, do_next, task_breakdown, tasks
+from .routers import (
+    auth,
+    captures,
+    do_next,
+    task_breakdown,
+    tasks,
+    schedules,
+)
 
 
 @asynccontextmanager
@@ -20,12 +28,14 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title=f"{settings.app_name} API",
     description=(
-        "Authentication, task management, reviewable AI suggestions and "
-        "deterministic next-action recommendations for Make It Happen."
+        "Authentication, task and schedule management, "
+        "reviewable AI suggestions and deterministic "
+        "next-action recommendations for Make It Happen."
     ),
     version=__version__,
     lifespan=lifespan,
 )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -36,19 +46,33 @@ app.add_middleware(
     expose_headers=["Retry-After"],
 )
 
+
+# Register API routers.
+
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(captures.router, prefix=settings.api_prefix)
-# Register literal task routes before the dynamic task detail route.
+
+# Register literal task routes before dynamic task detail routes.
 app.include_router(do_next.router, prefix=settings.api_prefix)
 app.include_router(task_breakdown.router, prefix=settings.api_prefix)
-app.include_router(tasks.router, prefix=settings.api_prefix)
 
+app.include_router(tasks.router, prefix=settings.api_prefix)
+app.include_router(schedules.router, prefix=settings.api_prefix)
+
+
+# Health-check endpoints.
 
 @app.get("/", tags=["health"])
 def root() -> dict[str, str]:
-    return {"name": settings.app_name, "status": "ok"}
+    return {
+        "name": settings.app_name,
+        "status": "ok",
+    }
 
 
 @app.get("/health", tags=["health"])
 def health() -> dict[str, str]:
-    return {"status": "ok", "environment": settings.environment}
+    return {
+        "status": "ok",
+        "environment": settings.environment,
+    }
