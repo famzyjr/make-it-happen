@@ -9,19 +9,27 @@ import pytest
 
 
 @pytest.mark.parametrize("key", ["", "synthetic-key-not-a-credential"])
-def test_fresh_application_startup_with_and_without_key(database_url, key):
+def test_fresh_application_startup_with_and_without_key(verification_target, key):
     code = '''
 import os
 import sys
+from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from scripts.verification_postgres import UNBOUND_DATABASE_URL, VerificationError, validate_target
 
-with patch.dict(os.environ, {}, clear=True), patch(
+try:
+    target = validate_target(Path(sys.argv[1]))
+except VerificationError as error:
+    raise SystemExit(str(error)) from None
+with patch.dict(os.environ, {"DATABASE_URL": UNBOUND_DATABASE_URL}, clear=True), patch(
     "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
 ):
+    from app import database
     from app.config import settings
-settings.database_url = sys.argv[1]
+database.connect = target.connect
+settings.database_url = target.database_url
 settings.gemini_api_key = SecretStr(sys.argv[2])
 
 with patch("google.genai.Client", side_effect=AssertionError("Startup must not construct SDK client")):
@@ -35,7 +43,7 @@ with patch("google.genai.Client", side_effect=AssertionError("Startup must not c
 print("startup verified")
 '''
     result = subprocess.run(
-        [sys.executable, "-c", code, database_url, key],
+        [sys.executable, "-c", code, str(verification_target.record_path), key],
         cwd=Path(__file__).resolve().parents[1], env={"PATH": os.defpath},
         text=True, capture_output=True, timeout=30,
     )

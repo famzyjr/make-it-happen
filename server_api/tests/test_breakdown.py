@@ -456,9 +456,9 @@ def test_breakdown_smoke_runner_requires_explicit_live_opt_in():
 
 
 @pytest.mark.parametrize("mode", ["success", "upstream_503", "mutated"])
-def test_smoke_runner_checks_full_capacity_and_seeded_records(test_app, monkeypatch, capsys, mode):
-    from app.ai import provider
-
+def test_smoke_runner_checks_full_capacity_and_seeded_records(
+    test_app, verification_target, monkeypatch, capsys, mode
+):
     monkeypatch.setitem(sys.modules, "app.main", SimpleNamespace(app=test_app))
     outputs = iter([
         envelope(suggestion("Review sources on network history"), suggestion("Draw diagrams and proofread the draft")),
@@ -484,9 +484,10 @@ def test_smoke_runner_checks_full_capacity_and_seeded_records(test_app, monkeypa
             self.last_usage = {"total_token_count": 101}
             return json.dumps(next(outputs))
 
-    monkeypatch.setattr(provider, "GeminiProvider", lambda settings: SmokeProvider())
     try:
-        exit_code = smoke_breakdown.run_live()
+        exit_code = smoke_breakdown.run_smoke(
+            verification_target.record_path, live=False, fake_provider=SmokeProvider()
+        )
     finally:
         get_usage_limiter.cache_clear()
 
