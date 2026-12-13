@@ -21,6 +21,12 @@ PBKDF2-HMAC-SHA256, and only SHA-256 digests of session tokens are stored.
 
 ## Getting started
 
+These examples assume an empty local database. Set `MIGRATION_DATABASE_URL`
+in the shell to the explicit PostgreSQL URI for the schema owner and configure
+`DATABASE_URL` for the same database in the API environment. The migration CLI
+ignores dotenv files. For an existing database, follow the
+[migration and recovery runbook](docs/database-migrations.md) first.
+
 ### Windows
 
 ```bat
@@ -29,6 +35,9 @@ python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
+python -m scripts.migrate status
+python -m scripts.migrate upgrade
+python -m scripts.migrate check
 uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000
 ```
 
@@ -40,6 +49,9 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+python -m scripts.migrate status
+python -m scripts.migrate upgrade
+python -m scripts.migrate check
 uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000
 ```
 
@@ -53,8 +65,7 @@ Open:
 The Uvicorn configuration sends application and server diagnostics to stderr
 and access logs to stdout. Application imports leave host logging settings alone.
 
-The PostgreSQL tables are created automatically on startup. Set
-`DATABASE_URL` in `.env` (or the environment) before starting the API.
+Startup verifies the migrated schema before starting retention cleanup.
 
 ## Environment variables
 
@@ -92,6 +103,10 @@ setting allows no cross-origin browsers. Origin matching includes the scheme
 and port. Restart the API after changing its environment.
 
 ### Render deployment
+
+Complete the [authorized migration procedure](docs/database-migrations.md)
+before starting a new release. Render starts Uvicorn with lifespan enabled.
+A restart never runs an upgrade.
 
 The repository root contains a `render.yaml` blueprint that creates a Python web
 service and a Render PostgreSQL database. Secure production startup requires
@@ -277,12 +292,9 @@ subtasks
   id (UUID text), task_id, title, estimated_minutes, position, completed_at
 ```
 
-Tables and indexes are created additively with `CREATE ... IF NOT EXISTS` on
-startup. The authentication limiter tables have their own checks, composite
-primary key, expiry index, and capacity singleton; this additive schema is
-suitable for incorporation into Phase 1.4's migration baseline. No separate
-migration framework is introduced here, and an incompatible pre-existing
-business-table schema is not migrated. `token_hash` is the SHA-256 digest of the
+The migration ledger tracks the business schema and authentication limiter
+tables. The limiter uses a composite primary key, expiry index and capacity
+singleton. `token_hash` is the SHA-256 digest of the
 bearer token. Expired sessions and limiter rows are removed in bounded batches
 of at most 500 each at startup and every 15 minutes. Dropping the database resets
 all accounts and limiter state.

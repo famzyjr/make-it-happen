@@ -9,7 +9,7 @@ import pytest
 
 
 @pytest.mark.parametrize("key", ["", "synthetic-key-not-a-credential"])
-def test_fresh_application_startup_with_and_without_key(verification_target, key):
+def test_fresh_application_startup_with_and_without_key(verification_target, initialized_database, key):
     code = '''
 import logging
 import os

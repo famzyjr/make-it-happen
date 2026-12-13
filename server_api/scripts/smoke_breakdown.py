@@ -244,9 +244,10 @@ def _exercise(app, provider, mode: str) -> int:
     from fastapi.testclient import TestClient
     from pydantic import ValidationError
 
-    from app import database
+    from app import database, migrations
     from app.ai.breakdown_schemas import BreakdownResponse
 
+    migrations.run(database.connect, "upgrade")
     report = {
         "endpoint": ENDPOINT,
         "database": "disposable PostgreSQL",
