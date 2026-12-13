@@ -1,0 +1,245 @@
+{
+  "auth_rate_limit_capacity": {
+    "columns": [
+      "id smallint required",
+      "active_rows integer required"
+    ],
+    "constraints": {
+      "auth_rate_limit_capacity_active_rows_check": "CHECK ((active_rows >= 0))",
+      "auth_rate_limit_capacity_id_check": "CHECK ((id = 1))",
+      "auth_rate_limit_capacity_pkey": "PRIMARY KEY (id)"
+    },
+    "indexes": {
+      "auth_rate_limit_capacity_pkey": "CREATE UNIQUE INDEX auth_rate_limit_capacity_pkey ON public.auth_rate_limit_capacity USING btree (id)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "auth_rate_limits": {
+    "columns": [
+      "scope text required",
+      "key_digest text required",
+      "window_seconds integer required",
+      "window_start timestamp with time zone required",
+      "expires_at timestamp with time zone required",
+      "attempts integer required"
+    ],
+    "constraints": {
+      "auth_rate_limits_attempts_check": "CHECK ((attempts > 0))",
+      "auth_rate_limits_check": "CHECK ((expires_at > window_start))",
+      "auth_rate_limits_key_digest_check": "CHECK ((key_digest ~ '^[0-9a-f]{64}$'::text))",
+      "auth_rate_limits_pkey": "PRIMARY KEY (scope, key_digest, window_seconds, window_start)",
+      "auth_rate_limits_scope_check": "CHECK ((scope = ANY (ARRAY['login_ip'::text, 'login_ip_email'::text, 'login_email'::text, 'register_ip'::text, 'register_email'::text])))",
+      "auth_rate_limits_window_seconds_check": "CHECK ((window_seconds > 0))"
+    },
+    "indexes": {
+      "auth_rate_limits_pkey": "CREATE UNIQUE INDEX auth_rate_limits_pkey ON public.auth_rate_limits USING btree (scope, key_digest, window_seconds, window_start)",
+      "idx_auth_rate_limits_expires_at": "CREATE INDEX idx_auth_rate_limits_expires_at ON public.auth_rate_limits USING btree (expires_at)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "schedules": {
+    "columns": [
+      "id text required",
+      "user_id bigint required",
+      "title text required",
+      "date text required",
+      "start_time text required",
+      "end_time text required",
+      "category text required 'Personal'::text",
+      "source text required 'Manual'::text",
+      "created_at text required"
+    ],
+    "constraints": {
+      "schedules_pkey": "PRIMARY KEY (id)",
+      "schedules_title_check": "CHECK ((((length(title) >= 2) AND (length(title) <= 100)) AND (title = TRIM(BOTH FROM title))))",
+      "schedules_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    "indexes": {
+      "idx_schedules_user_date": "CREATE INDEX idx_schedules_user_date ON public.schedules USING btree (user_id, date, start_time)",
+      "schedules_pkey": "CREATE UNIQUE INDEX schedules_pkey ON public.schedules USING btree (id)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "schema_migrations": {
+    "columns": [
+      "version integer required",
+      "name text required",
+      "checksum text required",
+      "applied_at timestamp with time zone required statement_timestamp()",
+      "method text required"
+    ],
+    "constraints": {
+      "schema_migrations_checksum_check": "CHECK ((checksum ~ '^[0-9a-f]{64}$'::text))",
+      "schema_migrations_method_check": "CHECK ((method = ANY (ARRAY['executed'::text, 'adopted'::text])))",
+      "schema_migrations_name_key": "UNIQUE (name)",
+      "schema_migrations_pkey": "PRIMARY KEY (version)",
+      "schema_migrations_version_check": "CHECK ((version > 0))"
+    },
+    "indexes": {
+      "schema_migrations_name_key": "CREATE UNIQUE INDEX schema_migrations_name_key ON public.schema_migrations USING btree (name)",
+      "schema_migrations_pkey": "CREATE UNIQUE INDEX schema_migrations_pkey ON public.schema_migrations USING btree (version)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "sessions": {
+    "columns": [
+      "token_hash text required",
+      "user_id bigint required",
+      "created_at text required",
+      "expires_at text required"
+    ],
+    "constraints": {
+      "sessions_pkey": "PRIMARY KEY (token_hash)",
+      "sessions_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    "indexes": {
+      "idx_sessions_expires_at": "CREATE INDEX idx_sessions_expires_at ON public.sessions USING btree (expires_at)",
+      "idx_sessions_user_id": "CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id)",
+      "sessions_pkey": "CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (token_hash)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "subtasks": {
+    "columns": [
+      "id text required",
+      "task_id text required",
+      "title text required",
+      "estimated_minutes integer nullable",
+      "position integer required",
+      "completed_at text nullable"
+    ],
+    "constraints": {
+      "subtasks_estimated_minutes_check": "CHECK (((estimated_minutes IS NULL) OR ((estimated_minutes >= 1) AND (estimated_minutes <= 1440))))",
+      "subtasks_pkey": "PRIMARY KEY (id)",
+      "subtasks_task_id_fkey": "FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE",
+      "subtasks_task_id_position_key": "UNIQUE (task_id, \"position\")",
+      "subtasks_title_check": "CHECK ((((length(title) >= 2) AND (length(title) <= 100)) AND (title = TRIM(BOTH FROM title))))"
+    },
+    "indexes": {
+      "subtasks_pkey": "CREATE UNIQUE INDEX subtasks_pkey ON public.subtasks USING btree (id)",
+      "subtasks_task_id_position_key": "CREATE UNIQUE INDEX subtasks_task_id_position_key ON public.subtasks USING btree (task_id, \"position\")"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "tasks": {
+    "columns": [
+      "id text required",
+      "user_id bigint required",
+      "title text required",
+      "description text required ''::text",
+      "category text required 'personal'::text",
+      "priority text required 'medium'::text",
+      "status text required 'pending'::text",
+      "due_date text nullable",
+      "estimated_minutes integer nullable",
+      "created_at text required",
+      "updated_at text required",
+      "completed_at text nullable"
+    ],
+    "constraints": {
+      "tasks_category_check": "CHECK ((category = ANY (ARRAY['personal'::text, 'education'::text, 'work'::text, 'project'::text, 'other'::text])))",
+      "tasks_description_check": "CHECK ((length(description) <= 500))",
+      "tasks_estimated_minutes_check": "CHECK (((estimated_minutes IS NULL) OR ((estimated_minutes >= 1) AND (estimated_minutes <= 1440))))",
+      "tasks_pkey": "PRIMARY KEY (id)",
+      "tasks_priority_check": "CHECK ((priority = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))",
+      "tasks_status_check": "CHECK ((status = ANY (ARRAY['pending'::text, 'in_progress'::text, 'completed'::text])))",
+      "tasks_title_check": "CHECK ((((length(title) >= 2) AND (length(title) <= 100)) AND (title = TRIM(BOTH FROM title))))",
+      "tasks_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    "indexes": {
+      "idx_tasks_user_created_id": "CREATE INDEX idx_tasks_user_created_id ON public.tasks USING btree (user_id, created_at, id)",
+      "tasks_pkey": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  },
+  "users": {
+    "columns": [
+      "id bigint required d",
+      "name text required",
+      "email text required",
+      "password_hash text required",
+      "created_at text required"
+    ],
+    "constraints": {
+      "users_email_key": "UNIQUE (email)",
+      "users_pkey": "PRIMARY KEY (id)"
+    },
+    "indexes": {
+      "users_email_key": "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",
+      "users_pkey": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+    },
+    "relation": [
+      "r",
+      "p",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "unsafe": false
+  }
+}

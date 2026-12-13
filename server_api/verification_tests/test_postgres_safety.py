@@ -102,16 +102,10 @@ def test_workload_role_cannot_touch_provisioner_marker_or_maintenance_database()
 
 
 def _seed_sentinel(target):
-    # Import the same schema used by startup with dotenv and ambient credentials disabled.
-    with patch.dict(os.environ, {"DATABASE_URL": target.database_url}, clear=True), patch(
-        "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
-    ):
-        from app.database import SCHEMA
+    from app import migrations
 
-    with psycopg.connect(target.database_url) as conn:
-        for statement in SCHEMA.split(";"):
-            if statement.strip():
-                conn.execute(statement)
+    migrations.run(target.connect, "upgrade")
+    with target.connect() as conn:
         conn.execute("CREATE TABLE public.sentinel (value text)")
         conn.execute("INSERT INTO public.sentinel VALUES ('preserve')")
         conn.execute(

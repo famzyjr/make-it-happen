@@ -178,9 +178,10 @@ def test_registration_statement_failure_rolls_back(client, table):
             f"CREATE TRIGGER fail_insert BEFORE INSERT ON {table} "
             "FOR EACH ROW EXECUTE FUNCTION fail_insert_test()"
         )
-    with TestClient(
+    # Reuse the running lifespan. A new startup correctly refuses the injected trigger.
+    with closing(TestClient(
         client.app, raise_server_exceptions=False, client=("198.51.100.10", 12345)
-    ) as peer:
+    )) as peer:
         response = peer.post(f"{AUTH}/register", json=ACCOUNT)
     assert response.status_code == 500
     assert "internal test failure" not in response.text
@@ -220,9 +221,10 @@ def test_auth_writes_fail_before_success_if_commit_fails(client, operation, even
             f"CREATE TRIGGER fail_commit AFTER {event} ON sessions "
             "FOR EACH ROW EXECUTE FUNCTION fail_commit_test()"
         )
-    with TestClient(
+    # Reuse the running lifespan. A new startup correctly refuses the injected trigger.
+    with closing(TestClient(
         client.app, raise_server_exceptions=False, client=("198.51.100.10", 12345)
-    ) as peer:
+    )) as peer:
         failed = peer.post(f"{AUTH}/{operation}", json=payload, headers=headers)
     assert failed.status_code == 500
     assert "FOREIGN KEY" not in failed.text

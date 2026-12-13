@@ -8,10 +8,10 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import __version__
+from . import __version__, database, migrations
 from .client_ip import TrustedProxyClientIPMiddleware
 from .config import settings
-from .database import DatabaseError, cleanup_expired_rows, init_db
+from .database import cleanup_expired_rows
 from .routers import (
     auth,
     captures,
@@ -47,8 +47,8 @@ async def _cleanup_loop() -> None:
 async def lifespan(application: FastAPI):
     """Initialize application resources during startup."""
     try:
-        init_db()
-    except DatabaseError:
+        migrations.run(database.connect, "check")
+    except migrations.MigrationError:
         # ASGI servers log the lifespan traceback. Driver errors can contain DSN details.
         raise RuntimeError("Could not initialize the application database.") from None
 

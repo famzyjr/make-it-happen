@@ -1,31 +1,20 @@
 """Exercise the schema through real PostgreSQL connections and application startup."""
 
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app import database
+from app import database, migrations
 from app.security import hash_password, hash_session_token, to_iso, utcnow
 
 NOW = "2026-12-08T09:00:00+00:00"
 
-# Frozen pre-BE-02 schema: do not derive the upgrade fixture from current SCHEMA.
-AUTH_SCHEMA = """
-CREATE TABLE users (
-    id BIGINT PRIMARY KEY, name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL
-);
-CREATE TABLE sessions (
-    token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL, created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-);
-CREATE INDEX idx_sessions_user_id ON sessions (user_id);
-CREATE INDEX idx_sessions_expires_at ON sessions (expires_at);
-"""
+# Frozen pre-BE-02 schema, independent of migration SQL.
+AUTH_SCHEMA = (Path(__file__).parent / "fixtures/migrations/auth.sql").read_text()
 
 
 def insert(db, table, values):
@@ -119,13 +108,12 @@ def test_fresh_startup_twice(database_url, test_app):
             assert "(expires_at)" in limiter_index
 
 
-def test_auth_upgrade_and_session_usable_twice(database_url, test_app):
+def test_auth_upgrade_and_session_usable_twice(database_url, unmigrated_app):
+    test_app = unmigrated_app
     token = "synthetic-existing-bearer"
     password = "Synthetic-password-123!"
     with database.db_session() as db:
-        for statement in (part.strip() for part in AUTH_SCHEMA.split(";")):
-            if statement:
-                db.execute(statement)
+        db.execute(AUTH_SCHEMA)
         db.execute(
             "INSERT INTO users VALUES (%s, %s, %s, %s, %s)",
             (7, "Existing User", "existing@example.test", hash_password(password), NOW),
@@ -137,6 +125,7 @@ def test_auth_upgrade_and_session_usable_twice(database_url, test_app):
     with database.db_session() as db:
         before = snapshot(db)
         schema_before = schema(db)
+    migrations.run(database.connect, "upgrade")
     for _ in range(2):
         with TestClient(test_app, client=("198.51.100.20", 12345)) as client:
             response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -253,7 +242,7 @@ def test_commits_reinitialization_and_atomic_rollback(initialized_database):
         ).fetchone()["id"]
         saved = task(db, owner)
         child = step(db, saved)
-    database.init_db()
+    migrations.run(database.connect, "upgrade")
     with pytest.raises(psycopg.IntegrityError):
         with database.db_session() as db:
             failed = task(db, owner)

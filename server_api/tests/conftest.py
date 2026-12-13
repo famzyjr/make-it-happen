@@ -33,7 +33,7 @@ def pytest_sessionstart(session):
 with patch.dict(os.environ, {"DATABASE_URL": UNBOUND_DATABASE_URL}, clear=True), patch(
     "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
 ):
-    from app import database
+    from app import database, migrations
     from app.config import Settings, settings
 
 from app.ai.extraction import ExtractionService
@@ -166,7 +166,7 @@ def database_url(test_settings):
 
 
 @pytest.fixture
-def test_app(test_settings):
+def unmigrated_app(test_settings):
     """Execute production startup/router registration after settings are isolated."""
     # A fresh module avoids reloading or caching app.main with test configuration,
     # which could otherwise change the app seen by unrelated tests.
@@ -179,8 +179,13 @@ def test_app(test_settings):
 
 
 @pytest.fixture
+def test_app(unmigrated_app, initialized_database):
+    return unmigrated_app
+
+
+@pytest.fixture
 def initialized_database(database_url):
-    database.init_db()
+    migrations.run(database.connect, "upgrade")
     return database_url
 
 
