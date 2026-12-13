@@ -29,7 +29,7 @@ python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000
 ```
 
 ### macOS / Linux
@@ -40,7 +40,7 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000
 ```
 
 Open:
@@ -49,6 +49,9 @@ Open:
 - Health check: `http://localhost:8000/health`
 - Interactive docs: `http://localhost:8000/docs`
 - OpenAPI schema: `http://localhost:8000/openapi.json`
+
+The Uvicorn configuration sends application and server diagnostics to stderr
+and access logs to stdout. Application imports leave host logging settings alone.
 
 The PostgreSQL tables are created automatically on startup. Set
 `DATABASE_URL` in `.env` (or the environment) before starting the API.
@@ -116,7 +119,7 @@ Render service settings:
 
 - Root directory: `server_api`
 - Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Start command: `uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port $PORT`
 - Health check path: `/health`
 - One instance (the AI usage limiter is process-local)
 
@@ -320,7 +323,7 @@ process-local. Run a single instance or replace the limiter before scaling out.
 - **CORS errors** — add the exact frontend origin to `CORS_ORIGINS` and restart
   Uvicorn.
 - **`Address already in use`** — stop the process on port 8000 or run
-  `uvicorn app.main:app --reload --port 8001`.
+  `uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8001`.
 - **Forgot password is not implemented** — only register, login, session
   validation, and logout are currently supported.
 
