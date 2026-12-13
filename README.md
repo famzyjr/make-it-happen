@@ -109,7 +109,9 @@ Open `http://localhost:5173`, then create an account or sign in.
 2. The login form posts the email and password to `POST /api/auth/login`.
 3. The API returns a bearer token and the public user record.
 4. The frontend stores the bearer token in `localStorage` under
-   `make-it-happen-token`.
+   `make-it-happen-token`. This remains JavaScript-readable; protection against
+   script injection and a future token-storage design remain separate frontend
+   hardening work.
 5. On refresh, the frontend calls `GET /api/auth/me` to restore the user and
    validate the token.
 6. Protected routes redirect unauthenticated visitors to `/login`.
@@ -136,6 +138,16 @@ tokens never sit in the database.
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
 | `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/make_it_happen` | PostgreSQL connection string |
 | `SESSION_EXPIRE_DAYS` | `7` | Session lifetime in days |
+| `AUTH_LOGIN_IP_LIMIT` | `20` | Login attempts per client IP in the configured login window |
+| `AUTH_LOGIN_IP_EMAIL_LIMIT` | `10` | Login attempts per normalized email and IP in the login window |
+| `AUTH_LOGIN_EMAIL_LIMIT` | `50` | Login attempts per normalized email across IPs in the login window |
+| `AUTH_LOGIN_WINDOW_SECONDS` | `900` | Fixed login-rate window duration |
+| `AUTH_REGISTER_IP_LIMIT` | `10` | Registration attempts per client IP in the configured registration window |
+| `AUTH_REGISTER_EMAIL_LIMIT` | `3` | Registration attempts per normalized email in the registration window |
+| `AUTH_REGISTER_WINDOW_SECONDS` | `3600` | Fixed registration-rate window duration |
+| `AUTH_RATE_LIMIT_MAX_ROWS` | `100000` | Maximum active authentication limiter rows |
+| `AUTH_RATE_LIMIT_HMAC_KEY` | Required for auth endpoints | Dedicated 32-byte random key encoded as 64 hexadecimal characters; all production instances must share it |
+| `TRUSTED_PROXY_CIDRS` | Required in production | Comma-separated, operator-verified proxy addresses/CIDRs; never use a blanket range |
 
 Never commit real `.env` files. The repository ignores them and keeps the
 `.env.example` files as documentation.
@@ -156,8 +168,8 @@ npm run lint      # Run ESLint
 
 ```bash
 cd server_api
-uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000   # Development server
-uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port 8000  # Network-accessible
+uvicorn app.main:app --log-config uvicorn-logging.yaml --no-proxy-headers --reload --port 8000   # Development server
+uvicorn app.main:app --log-config uvicorn-logging.yaml --no-proxy-headers --host 0.0.0.0 --port 8000  # Network-accessible
 ```
 
 ## Deployment notes
@@ -165,8 +177,25 @@ uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port 800
 - Deploy `client/` to Vercel, Netlify, or any static host. The included
   `client/vercel.json` rewrites all routes to `index.html` for React Router.
 - Deploy `server_api/` to Render with the included `render.yaml` blueprint. It
-  creates a Python web service and a Render PostgreSQL database. Start command:
-  `uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port $PORT`.
+  creates a Python web service and a Render PostgreSQL database. The start
+  command disables Uvicorn's implicit proxy-header processing; the application
+  honors `X-Forwarded-For` only from explicitly trusted `TRUSTED_PROXY_CIDRS`.
+  Configure `AUTH_RATE_LIMIT_HMAC_KEY` in local development as well as
+  production; without it, login and registration fail closed with `503`. Before
+  production startup, provision it with a cryptographically random 32-byte
+  value encoded as 64 hex characters (for
+  example, generate it locally with `python -c "import secrets; print(secrets.token_hex(32))"`).
+  Configure the same value on every instance and keep it out of logs/source.
+  Verify the deployment's actual proxy addresses and whether it overwrites or
+  appends `X-Forwarded-For`; then configure only those trusted addresses. Do not
+  guess Render's proxy topology or use `*`/a blanket CIDR. Missing production
+  secret or proxy configuration prevents application startup.
+- Authentication limits use PostgreSQL fixed windows. Requests admitted before
+  authentication remain counted after credential failure. Fixed windows can
+  allow a boundary burst; email-wide limits can throttle an account targeted
+  from multiple IPs. Rate counters are HMAC-digested, capped at 100,000 active
+  rows by default, and expired sessions/counters are cleaned in batches of at
+  most 500 every 15 minutes.
 - Set `VITE_API_URL` to the public API URL in the frontend build environment.
 - Add the deployed frontend origin to `CORS_ORIGINS` on the backend.
 - Use a managed PostgreSQL database (Render PostgreSQL, Neon, Supabase, etc.).

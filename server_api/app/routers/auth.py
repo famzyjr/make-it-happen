@@ -12,6 +12,11 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg import Connection
 from pydantic import BaseModel
 
+from ..auth_rate_limit import (
+    AuthRateLimitExceeded,
+    AuthRateLimitUnavailable,
+    admit_auth_attempt,
+)
 from ..config import settings
 from ..database import get_db
 from ..dependencies import bearer_scheme, get_current_user, invalid_session
@@ -60,7 +65,7 @@ class AuthRoute(APIRoute):
                             "msg": (
                                 error["msg"] if error["type"] in {
                                     "missing", "string_type", "string_too_short",
-                                    "string_too_long", "email_format",
+                                    "string_too_long", "email_format", "nul_character",
                                     "password_uppercase", "password_digit",
                                 } else "Invalid authentication request body."
                             ),
@@ -76,10 +81,39 @@ class AuthRoute(APIRoute):
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=AuthRoute)
 INVALID_BODY = {422: {"model": AuthValidationError, "description": "Invalid request with redacted field errors"}}
 INVALID_SESSION = {401: {"model": AuthError, "description": "Missing, invalid, expired or revoked session"}}
+AUTH_RATE_LIMIT_RESPONSES = {
+    429: {
+        "model": AuthError,
+        "description": "Authentication attempt limit reached",
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds until the applicable fixed window resets",
+                "schema": {"type": "integer", "minimum": 1},
+            }
+        },
+    },
+    503: {"model": AuthError, "description": "Authentication admission is temporarily unavailable"},
+}
 # Complete the existing commit/rollback lifecycle before sending an auth write response.
 WriteDB = Annotated[Connection, Depends(get_db, scope="function")]
 # Use the same password verification work when the account lookup misses.
 UNKNOWN_ACCOUNT_PASSWORD_HASH = hash_password("")
+
+
+def _admit_auth_attempt(operation: str, email: str, request: Request) -> None:
+    try:
+        admit_auth_attempt(operation, email, request)
+    except AuthRateLimitExceeded as error:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please try again later.",
+            headers={"Retry-After": str(error.retry_after)},
+        ) from None
+    except AuthRateLimitUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is temporarily unavailable. Please try again later.",
+        ) from None
 
 
 def _create_session(db: Connection, user_id: int) -> str:
@@ -113,12 +147,15 @@ def _to_user(row: Mapping[str, Any]) -> UserPublic:
     responses={
         409: {"model": AuthError, "description": "Email already registered"},
         **INVALID_BODY,
+        **AUTH_RATE_LIMIT_RESPONSES,
     },
 )
 def register(
     payload: RegisterRequest,
+    request: Request,
     db: WriteDB,
 ) -> AuthResponse:
+    _admit_auth_attempt("register", payload.email, request)
     user_row = db.execute(
         """
         INSERT INTO users (name, email, password_hash, created_at)
@@ -154,12 +191,15 @@ def register(
     responses={
         401: {"model": AuthError, "description": "Invalid email or password"},
         **INVALID_BODY,
+        **AUTH_RATE_LIMIT_RESPONSES,
     },
 )
 def login(
     payload: LoginRequest,
+    request: Request,
     db: WriteDB,
 ) -> AuthResponse:
+    _admit_auth_attempt("login", payload.email, request)
     user_row = db.execute(
         """
         SELECT id, name, email, password_hash, created_at
