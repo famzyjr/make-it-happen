@@ -1,5 +1,6 @@
 """Shared PostgreSQL helpers for persistence-boundary tests."""
 
+from psycopg import sql
 from psycopg.pq import TransactionStatus
 
 from app import database
@@ -17,7 +18,7 @@ def snapshot_database() -> dict[str, list[tuple]]:
         return {
             table: [
                 tuple(row.values())
-                for row in db.execute(f'SELECT * FROM "{table}" ORDER BY 1')
+                for row in db.execute(sql.SQL("SELECT * FROM {} ORDER BY 1").format(sql.Identifier("public", table)))
             ]
             for table in tables
         }

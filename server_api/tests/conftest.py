@@ -8,38 +8,29 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from unittest.mock import patch
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.rows import dict_row
 
-TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL",
-    "postgresql://postgres:postgres@localhost:5432/make_it_happen_test",
-)
-TRIGGER_FUNCTIONS = (
-    "fail_insert_test",
-    "fail_commit_test",
-    "fail_later_step",
-    "fail_parent_refresh",
-    "defer_bad_child",
-    "defer_bad_append",
-)
+from scripts.verification_postgres import Cluster, UNBOUND_DATABASE_URL, VerificationError
 
 
-def drop_all(connection) -> None:
-    """Remove every user object so each test starts from an empty database."""
-    for row in connection.execute(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
-    ).fetchall():
-        connection.execute(f'DROP TABLE IF EXISTS "{row["tablename"]}" CASCADE')
-    for function in TRIGGER_FUNCTIONS:
-        connection.execute(f"DROP FUNCTION IF EXISTS {function}() CASCADE")
+def pytest_addoption(parser):
+    parser.addoption("--disposable-postgres", action="store_true", help="Provision private PostgreSQL for backend tests.")
+
+
+def pytest_sessionstart(session):
+    config = session.config
+    if config.getoption("collectonly"):
+        return
+    if not config.getoption("--disposable-postgres"):
+        raise pytest.UsageError("Run backend tests with python scripts/verify_postgres.py pytest -- -q.")
+    if config.getoption("numprocesses", default=0) or hasattr(config, "workerinput"):
+        raise pytest.UsageError("Use separate verification invocations for parallel backend runs.")
 
 
 # Configuration must be deterministic before the assembled application imports.
 # Do not even read the developer's .env or environment credentials.
-with patch.dict(os.environ, {}, clear=True), patch(
+with patch.dict(os.environ, {"DATABASE_URL": UNBOUND_DATABASE_URL}, clear=True), patch(
     "pydantic_settings.sources.DotEnvSettingsSource._read_env_files", return_value={}
 ):
     from app import database
@@ -75,23 +66,23 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", forbidden)
 
 
+@pytest.fixture(scope="session")
+def verification_cluster():
+    try:
+        with Cluster().running() as cluster:
+            yield cluster
+    except VerificationError as error:
+        pytest.exit(str(error), returncode=1)
+
+
 @pytest.fixture(autouse=True)
-def clean_database(test_settings):
-    _cleanup()
+def verification_target(verification_cluster, monkeypatch):
     try:
-        yield
-    finally:
-        _cleanup()
-
-
-def _cleanup() -> None:
-    """Reset state without going through a possibly monkeypatched ``database.connect``."""
-    connection = psycopg.connect(database.settings.database_url, row_factory=dict_row)
-    try:
-        drop_all(connection)
-        connection.commit()
-    finally:
-        connection.close()
+        with verification_cluster.database() as target:
+            monkeypatch.setattr(database, "connect", target.connect)
+            yield target
+    except VerificationError as error:
+        pytest.exit(str(error), returncode=1)
 
 
 @pytest.fixture
@@ -147,7 +138,7 @@ def auth():
 
 
 @pytest.fixture
-def test_settings(monkeypatch):
+def test_settings(monkeypatch, verification_target):
     """Override every setting for this test, restoring shared settings afterward."""
     with patch.dict(os.environ, {}, clear=True):
         isolated = Settings(
@@ -156,13 +147,14 @@ def test_settings(monkeypatch):
             environment="test",
             api_prefix="/api",
             cors_origins="http://localhost:5173",
-            database_url=TEST_DATABASE_URL,
+            database_url=UNBOUND_DATABASE_URL,
             session_expire_days=7,
         )
     # Explicit values take precedence over environment variables and dotenv files.
     # Patch the shared object so existing database/auth imports see these values.
-    for name, value in isolated.model_dump().items():
+    for name, value in isolated.model_dump(exclude={"database_url"}).items():
         monkeypatch.setattr(database.settings, name, value)
+    monkeypatch.setattr(database.settings, "database_url", verification_target.database_url)
     return database.settings
 
 
