@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertCircle,
   CalendarDays,
@@ -13,6 +13,7 @@ import {
 import { generateScheduleProposal } from "../../services/aiService";
 import { useSchedule } from "../../context/ScheduleContext";
 import { useAuth } from "../../context/AuthContext";
+import { isSessionCurrent } from "../../services/sessionUtils";
 
 const WELCOME_MESSAGE = {
   id: "welcome",
@@ -20,50 +21,6 @@ const WELCOME_MESSAGE = {
   content:
     "Hi! Tell me what you want to accomplish, and I'll create a schedule proposal using your tasks and existing calendar commitments.",
 };
-
-function getStorageKey(userId) {
-  return `make-it-happen-ai-chat-${userId}`;
-}
-
-function loadConversation(userId) {
-  if (!userId) {
-    return {
-      messages: [WELCOME_MESSAGE],
-      proposal: null,
-      isApproved: false,
-    };
-  }
-
-  try {
-    const saved = localStorage.getItem(getStorageKey(userId));
-
-    if (!saved) {
-      return {
-        messages: [WELCOME_MESSAGE],
-        proposal: null,
-        isApproved: false,
-      };
-    }
-
-    const parsed = JSON.parse(saved);
-
-    return {
-      messages: Array.isArray(parsed.messages) && parsed.messages.length
-        ? parsed.messages
-        : [WELCOME_MESSAGE],
-      proposal: parsed.proposal || null,
-      isApproved: Boolean(parsed.isApproved),
-    };
-  } catch (error) {
-    console.error("Unable to restore AI conversation:", error);
-
-    return {
-      messages: [WELCOME_MESSAGE],
-      proposal: null,
-      isApproved: false,
-    };
-  }
-}
 
 function createMessage(role, content) {
   return {
@@ -119,51 +76,16 @@ function getErrorMessage(error) {
 }
 
 export default function AIOrganiser() {
-  const { user } = useAuth();
+  const { session } = useAuth();
   const { addScheduleBlocks } = useSchedule();
 
-  const userId = user?.id;
-
-  // Restore this user's conversation when the component mounts.
-  const [initialConversation] = useState(() =>
-    loadConversation(userId)
-  );
-
   const [assistantMessage, setAssistantMessage] = useState("");
-  const [messages, setMessages] = useState(
-    initialConversation.messages
-  );
-  const [proposal, setProposal] = useState(
-    initialConversation.proposal
-  );
-  const [isApproved, setIsApproved] = useState(
-    initialConversation.isApproved
-  );
-
+  const [messages, setMessages] = useState([WELCOME_MESSAGE]);
+  const [proposal, setProposal] = useState(null);
+  const [isApproved, setIsApproved] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-
-  // Automatically persist conversation changes.
-  useEffect(() => {
-    if (!userId) return;
-
-    try {
-      localStorage.setItem(
-        getStorageKey(userId),
-        JSON.stringify({
-          messages,
-          proposal,
-          isApproved,
-        })
-      );
-    } catch (error) {
-      console.error("Unable to save AI conversation:", error);
-      setErrorMessage(
-        "Your conversation could not be saved locally. Check your browser storage."
-      );
-    }
-  }, [userId, messages, proposal, isApproved]);
 
   function addMessage(role, content) {
     setMessages((current) => [
@@ -177,8 +99,9 @@ export default function AIOrganiser() {
 
     const goal = assistantMessage.trim();
 
-    if (!goal || loading || isApproving) return;
+    if (!goal || loading || isApproving || !isSessionCurrent(session)) return;
 
+    const requestSession = session;
     addMessage("user", goal);
     setAssistantMessage("");
     setProposal(null);
@@ -187,11 +110,12 @@ export default function AIOrganiser() {
     setLoading(true);
 
     try {
-      const result = await generateScheduleProposal({
+      const result = await generateScheduleProposal(requestSession, {
         goal,
         planningDays: 5,
       });
 
+      if (!isSessionCurrent(requestSession)) return;
       setProposal(result);
 
       if (result.items?.length) {
@@ -206,12 +130,13 @@ export default function AIOrganiser() {
         );
       }
     } catch (error) {
+      if (!isSessionCurrent(requestSession)) return;
       const message = getErrorMessage(error);
 
       setErrorMessage(message);
       addMessage("assistant", message);
     } finally {
-      setLoading(false);
+      if (isSessionCurrent(requestSession)) setLoading(false);
     }
   }
 
@@ -224,11 +149,14 @@ export default function AIOrganiser() {
       return;
     }
 
+    if (!isSessionCurrent(session)) return;
+    const requestSession = session;
     setIsApproving(true);
     setErrorMessage("");
 
     try {
       const savedBlocks = await addScheduleBlocks(proposal.items);
+      if (!isSessionCurrent(requestSession)) return;
 
       if (!savedBlocks) {
         setErrorMessage(
@@ -244,9 +172,11 @@ export default function AIOrganiser() {
         `Your schedule has been saved successfully! ${savedBlocks.length} event${savedBlocks.length === 1 ? " is" : "s are"} now in your calendar.`
       );
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      if (isSessionCurrent(requestSession)) {
+        setErrorMessage(getErrorMessage(error));
+      }
     } finally {
-      setIsApproving(false);
+      if (isSessionCurrent(requestSession)) setIsApproving(false);
     }
   }
 

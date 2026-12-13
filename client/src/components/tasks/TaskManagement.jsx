@@ -3,10 +3,13 @@ import { useState } from "react";
 import { Plus, ListTodo } from "lucide-react";
 
 import { useTasks } from "../../context/TaskContext";
+import { useAuth } from "../../context/AuthContext";
+import { isSessionCurrent } from "../../services/sessionUtils";
 import AddTaskModal from "./AddTaskModal";
 import TaskCard from "./TaskCard";
 
 export default function TaskManagement() {
+  const { session } = useAuth();
   const {
     tasks,
     addTask,
@@ -40,6 +43,8 @@ export default function TaskManagement() {
   }
 
   async function handleSubmit(values) {
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
     setActionError("");
 
     try {
@@ -49,14 +54,19 @@ export default function TaskManagement() {
         await addTask(values);
       }
 
+      if (!isSessionCurrent(requestSession)) return;
       setIsModalOpen(false);
       setEditingTask(null);
     } catch (error) {
-      setActionError(error.message || "Unable to save your task.");
+      if (isSessionCurrent(requestSession)) {
+        setActionError(error.message || "Unable to save your task.");
+      }
     }
   }
 
   async function handleDelete(id) {
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
     const confirmed = window.confirm(
       "Are you sure you want to delete this task?"
     );
@@ -68,17 +78,23 @@ export default function TaskManagement() {
     try {
       await deleteTask(id);
     } catch (error) {
-      setActionError(error.message || "Unable to delete this task.");
+      if (isSessionCurrent(requestSession)) {
+        setActionError(error.message || "Unable to delete your task.");
+      }
     }
   }
 
   async function handleToggle(id) {
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
     setActionError("");
 
     try {
       await toggleTask(id);
     } catch (error) {
-      setActionError(error.message || "Unable to update this task.");
+      if (isSessionCurrent(requestSession)) {
+        setActionError(error.message || "Unable to update your task.");
+      }
     }
   }
 

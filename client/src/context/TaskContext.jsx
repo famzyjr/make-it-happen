@@ -1,6 +1,6 @@
-
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -8,176 +8,145 @@ import {
 } from "react";
 
 import { useAuth } from "./AuthContext";
-
 import {
-  getTasks,
   createTask,
-  updateTask as updateTaskRequest,
   deleteTask as deleteTaskRequest,
+  getTasks,
+  updateTask as updateTaskRequest,
 } from "../services/taskService";
-
-import { TOKEN_KEY } from "../services/api";
+import { SessionChangedError } from "../services/api";
+import { isSessionCurrent } from "../services/sessionUtils";
 
 const TaskContext = createContext(null);
 
-export function TaskProvider({ children }) {
-  const { user, isLoading: isAuthLoading } = useAuth();
+function combinedSignal(session, signal) {
+  if (!signal) return session.signal;
+  if (signal === session.signal) return signal;
+  return AbortSignal.any([session.signal, signal]);
+}
 
+export function TaskProvider({ children }) {
+  const { session } = useAuth();
   const [tasks, setTasks] = useState([]);
   const [isTasksLoading, setIsTasksLoading] = useState(true);
   const [taskError, setTaskError] = useState("");
-
-  // Identifies the latest account/session request.
   const requestVersion = useRef(0);
 
-  // Load tasks whenever the authenticated account changes.
-  useEffect(() => {
-    const currentVersion = ++requestVersion.current;
+  const refreshTasks = useCallback(async (signal) => {
+    const requestSession = session;
+    const version = ++requestVersion.current;
 
-    async function loadTasks() {
-      if (isAuthLoading) return;
+    if (!isSessionCurrent(requestSession)) return null;
 
-      if (!user) {
-        setTasks([]);
-        setTaskError("");
-        setIsTasksLoading(false);
-        return;
+    setTasks([]);
+    setTaskError("");
+    setIsTasksLoading(true);
+
+    const isCurrentRequest = () =>
+      requestVersion.current === version && isSessionCurrent(requestSession);
+
+    try {
+      const result = await getTasks(
+        requestSession,
+        combinedSignal(requestSession, signal)
+      );
+
+      if (!isCurrentRequest()) return null;
+      setTasks(result);
+      return result;
+    } catch (error) {
+      if (isCurrentRequest()) {
+        setTaskError(error.message || "Unable to load your tasks.");
       }
-
-      const token = localStorage.getItem(TOKEN_KEY);
-
-      if (!token) {
-        setTasks([]);
-        setTaskError("Your session has expired. Please log in again.");
-        setIsTasksLoading(false);
-        return;
-      }
-
-      setTasks([]);
-      setTaskError("");
-      setIsTasksLoading(true);
-
-      try {
-        const userTasks = await getTasks(token);
-
-        // Ignore results from an older account or session.
-        if (
-          requestVersion.current === currentVersion &&
-          localStorage.getItem(TOKEN_KEY) === token
-        ) {
-          setTasks(userTasks);
-        }
-      } catch (error) {
-        if (requestVersion.current === currentVersion) {
-          setTaskError(error.message || "Unable to load your tasks.");
-        }
-      } finally {
-        if (requestVersion.current === currentVersion) {
-          setIsTasksLoading(false);
-        }
-      }
+      return null;
+    } finally {
+      if (isCurrentRequest()) setIsTasksLoading(false);
     }
+  }, [session]);
 
-    loadTasks();
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshTasks(controller.signal);
+    });
 
     return () => {
+      active = false;
       requestVersion.current += 1;
+      controller.abort();
     };
-  }, [user?.id, isAuthLoading]);
+  }, [refreshTasks]);
 
-  // Check whether a request still belongs to the active session.
-  function isCurrentSession(version, token) {
-    return (
-      requestVersion.current === version &&
-      localStorage.getItem(TOKEN_KEY) === token
-    );
+  function requireCurrentSession() {
+    if (!isSessionCurrent(session)) throw new SessionChangedError();
+    return session;
   }
 
-  // Create a task.
   async function addTask(task) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const version = requestVersion.current;
+    const requestSession = requireCurrentSession();
 
-    if (!user || !token) {
-      throw new Error("Please log in before creating a task.");
+    try {
+      const created = await createTask(task, requestSession);
+      if (!isSessionCurrent(requestSession)) return null;
+      setTasks((current) => [created, ...current]);
+      return created;
+    } catch (error) {
+      if (!isSessionCurrent(requestSession)) return null;
+      throw error;
     }
-
-    const newTask = await createTask(task, token);
-
-    if (isCurrentSession(version, token)) {
-      setTasks((currentTasks) => [newTask, ...currentTasks]);
-    }
-
-    return newTask;
   }
 
-  // Update a task.
   async function updateTask(id, changes) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const version = requestVersion.current;
+    const requestSession = requireCurrentSession();
 
-    if (!user || !token) {
-      throw new Error("Please log in before updating a task.");
-    }
-
-    const updatedTask = await updateTaskRequest(id, changes, token);
-
-    if (isCurrentSession(version, token)) {
-      setTasks((currentTasks) =>
-        currentTasks.map((task) =>
-          task.id === id ? updatedTask : task
-        )
+    try {
+      const updated = await updateTaskRequest(id, changes, requestSession);
+      if (!isSessionCurrent(requestSession)) return null;
+      setTasks((current) =>
+        current.map((task) => (task.id === id ? updated : task))
       );
+      return updated;
+    } catch (error) {
+      if (!isSessionCurrent(requestSession)) return null;
+      throw error;
     }
-
-    return updatedTask;
   }
 
-  // Delete a task.
   async function deleteTask(id) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const version = requestVersion.current;
+    const requestSession = requireCurrentSession();
 
-    if (!user || !token) {
-      throw new Error("Please log in before deleting a task.");
-    }
-
-    await deleteTaskRequest(id, token);
-
-    if (isCurrentSession(version, token)) {
-      setTasks((currentTasks) =>
-        currentTasks.filter((task) => task.id !== id)
-      );
+    try {
+      await deleteTaskRequest(id, requestSession);
+      if (!isSessionCurrent(requestSession)) return false;
+      setTasks((current) => current.filter((task) => task.id !== id));
+      return true;
+    } catch (error) {
+      if (!isSessionCurrent(requestSession)) return false;
+      throw error;
     }
   }
 
-  // Toggle task completion.
   async function toggleTask(id) {
     const task = tasks.find((item) => item.id === id);
+    if (!task) return null;
 
-    if (!task) return;
-
-    const newStatus =
-      task.status === "Completed" ? "Pending" : "Completed";
-
-    return updateTask(id, { status: newStatus });
+    const status = task.status === "Completed" ? "Pending" : "Completed";
+    return updateTask(id, { status });
   }
 
   const value = {
     tasks,
     isTasksLoading,
     taskError,
+    refreshTasks,
     addTask,
     updateTask,
     deleteTask,
     toggleTask,
   };
 
-  return (
-    <TaskContext.Provider value={value}>
-      {children}
-    </TaskContext.Provider>
-  );
+  return <TaskContext.Provider value={value}>{children}</TaskContext.Provider>;
 }
 
 export function useTasks() {

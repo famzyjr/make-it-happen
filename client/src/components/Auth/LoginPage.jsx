@@ -24,7 +24,7 @@ const loginSchema = z.object({
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, logoutStatus } = useAuth();
   const [submitError, setSubmitError] = useState("");
   const {
     register,
@@ -75,6 +75,27 @@ export default function LoginPage() {
         noValidate
         className="space-y-5"
       >
+        {logoutStatus?.status === "pending" && (
+          <p role="status" className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+            You are signed out locally. Waiting for server revocation confirmation.
+          </p>
+        )}
+
+        {logoutStatus?.status === "unconfirmed" && (
+          <p
+            role="alert"
+            className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800"
+          >
+            {logoutStatus.message}
+          </p>
+        )}
+
+        {logoutStatus?.status === "confirmed" && (
+          <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
+            You are signed out and server revocation was confirmed.
+          </p>
+        )}
+
         {submitError && (
           <p
             role="alert"

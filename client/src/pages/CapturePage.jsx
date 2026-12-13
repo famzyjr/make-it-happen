@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Inbox,
   Plus,
@@ -10,32 +10,20 @@ import {
 } from "lucide-react";
 
 import { useTasks } from "../context/TaskContext";
+import { useAuth } from "../context/AuthContext";
+import { isSessionCurrent } from "../services/sessionUtils";
 
-const STORAGE_KEY = "make-it-happen-captures";
 
 export default function CapturePage() {
   const { addTask } = useTasks();
+  const { session } = useAuth();
 
-  const [captures, setCaptures] = useState(() => {
-    try {
-      const savedCaptures = localStorage.getItem(STORAGE_KEY);
-      return savedCaptures ? JSON.parse(savedCaptures) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [captures, setCaptures] = useState([]);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
 
-  // Save captured items whenever the list changes.
-  useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(captures)
-    );
-  }, [captures]);
 
   // Add a new item to the inbox.
   function handleCapture(event) {
@@ -61,19 +49,30 @@ export default function CapturePage() {
   }
 
   // Convert a captured item into a task.
-  function handleConvertToTask(capture) {
-    addTask({
-      title: capture.title,
-      description: capture.description || "Captured from your inbox.",
-      category: "Personal",
-      priority: "Medium",
-      dueDate: "",
-      estimatedMinutes: "30",
-    });
+  async function handleConvertToTask(capture) {
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
 
-    setCaptures((current) =>
-      current.filter((item) => item.id !== capture.id)
-    );
+    try {
+      const createdTask = await addTask({
+        title: capture.title,
+        description: capture.description || "Captured from your inbox.",
+        category: "Personal",
+        priority: "Medium",
+        dueDate: "",
+        estimatedMinutes: "30",
+      });
+
+      if (!createdTask || !isSessionCurrent(requestSession)) return;
+
+      setCaptures((current) =>
+        current.filter((item) => item.id !== capture.id)
+      );
+    } catch (error) {
+      if (isSessionCurrent(requestSession)) {
+        setError(error.message || "Unable to add this capture to tasks.");
+      }
+    }
   }
 
   // Delete a captured item.

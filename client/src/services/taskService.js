@@ -1,17 +1,13 @@
-
 import { apiRequest } from "./api";
 
-// Convert frontend category values to backend values.
 function toBackendCategory(category) {
   return category.toLowerCase();
 }
 
-// Convert frontend priority values to backend values.
 function toBackendPriority(priority) {
   return priority.toLowerCase();
 }
 
-// Convert frontend status values to backend values.
 function toBackendStatus(status) {
   const statuses = {
     Pending: "pending",
@@ -22,7 +18,6 @@ function toBackendStatus(status) {
   return statuses[status] || status.toLowerCase();
 }
 
-// Convert backend task data to frontend format.
 function toFrontendTask(task) {
   const categories = {
     personal: "Personal",
@@ -58,38 +53,19 @@ function toFrontendTask(task) {
   };
 }
 
-// Convert frontend task data to backend format.
 function toBackendTask(task) {
   const payload = {};
 
-  if ("title" in task) {
-    payload.title = task.title;
-  }
-
-  if ("description" in task) {
-    payload.description = task.description;
-  }
-
-  if ("category" in task) {
-    payload.category = toBackendCategory(task.category);
-  }
-
-  if ("priority" in task) {
-    payload.priority = toBackendPriority(task.priority);
-  }
-
-  if ("status" in task) {
-    payload.status = toBackendStatus(task.status);
-  }
-
-  if ("dueDate" in task) {
-    payload.due_date = task.dueDate || null;
-  }
+  if ("title" in task) payload.title = task.title;
+  if ("description" in task) payload.description = task.description;
+  if ("category" in task) payload.category = toBackendCategory(task.category);
+  if ("priority" in task) payload.priority = toBackendPriority(task.priority);
+  if ("status" in task) payload.status = toBackendStatus(task.status);
+  if ("dueDate" in task) payload.due_date = task.dueDate || null;
 
   if ("estimatedMinutes" in task) {
     payload.estimated_minutes =
-      task.estimatedMinutes === "" ||
-      task.estimatedMinutes == null
+      task.estimatedMinutes === "" || task.estimatedMinutes == null
         ? null
         : Number(task.estimatedMinutes);
   }
@@ -97,41 +73,37 @@ function toBackendTask(task) {
   return payload;
 }
 
-// Get tasks belonging to the logged-in user.
-export async function getTasks(token) {
-  const response = await apiRequest("/api/tasks", {
-    token,
-  });
-
+export async function getTasks(session, signal) {
+  const response = await apiRequest("/api/tasks", { session, signal });
   return response.items.map(toFrontendTask);
 }
 
-// Create a task.
-export async function createTask(task, token) {
+export async function createTask(task, session, signal) {
   const response = await apiRequest("/api/tasks", {
     method: "POST",
     body: JSON.stringify(toBackendTask(task)),
-    token,
+    session,
+    signal,
   });
 
   return toFrontendTask(response);
 }
 
-// Update a task.
-export async function updateTask(id, changes, token) {
+export async function updateTask(id, changes, session, signal) {
   const response = await apiRequest(`/api/tasks/${id}`, {
     method: "PATCH",
     body: JSON.stringify(toBackendTask(changes)),
-    token,
+    session,
+    signal,
   });
 
   return toFrontendTask(response);
 }
 
-// Delete a task.
-export async function deleteTask(id, token) {
+export function deleteTask(id, session, signal) {
   return apiRequest(`/api/tasks/${id}`, {
     method: "DELETE",
-    token,
+    session,
+    signal,
   });
 }

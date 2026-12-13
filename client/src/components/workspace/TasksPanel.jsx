@@ -24,6 +24,8 @@ import {
 
 import { useTasks } from "../../context/TaskContext";
 import { useSchedule } from "../../context/ScheduleContext";
+import { useAuth } from "../../context/AuthContext";
+import { isSessionCurrent } from "../../services/sessionUtils";
 import AddTaskModal from "../tasks/AddTaskModal";
 
 const categoryColors = {
@@ -55,6 +57,7 @@ function getTodayDate() {
 }
 
 export default function TasksPanel() {
+  const { session } = useAuth();
   const {
     tasks,
     addTask,
@@ -148,29 +151,40 @@ export default function TasksPanel() {
   }
 
   async function handleSubmit(values) {
-    if (editingTask) {
-      updateTask(editingTask.id, values);
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
 
-      const existingBlock = getTaskSchedule(editingTask.id);
+    try {
+      if (editingTask) {
+        const existingBlock = getTaskSchedule(editingTask.id);
+        await updateTask(editingTask.id, values);
+        if (!isSessionCurrent(requestSession)) return;
 
-      if (existingBlock && existingBlock.title !== values.title) {
-        const result = await updateScheduleBlock(
-          existingBlock.id,
-          { title: values.title }
-        );
-
-        if (!result) {
-          window.alert(
-            "The task was updated, but its calendar event could not be updated. Please try again."
+        if (existingBlock && existingBlock.title !== values.title) {
+          const result = await updateScheduleBlock(
+            existingBlock.id,
+            { title: values.title }
           );
-        }
-      }
-    } else {
-      addTask(values);
-    }
 
-    setIsModalOpen(false);
-    setEditingTask(null);
+          if (!isSessionCurrent(requestSession)) return;
+          if (!result) {
+            window.alert(
+              "The task was updated, but its calendar event could not be updated. Please try again."
+            );
+          }
+        }
+      } else {
+        await addTask(values);
+        if (!isSessionCurrent(requestSession)) return;
+      }
+
+      setIsModalOpen(false);
+      setEditingTask(null);
+    } catch (error) {
+      if (isSessionCurrent(requestSession)) {
+        window.alert(error.message || "Unable to save this task.");
+      }
+    }
   }
 
   function handleCloseModal() {
@@ -179,43 +193,55 @@ export default function TasksPanel() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm("Are you sure you want to delete this task?")) {
-      return;
-    }
+    const requestSession = session;
+    if (!isSessionCurrent(requestSession)) return;
+    if (!window.confirm("Are you sure you want to delete this task?")) return;
 
-    const linkedSchedules = scheduleBlocks.filter(
-      (block) => block.taskId === id
-    );
+    try {
+      const linkedSchedules = scheduleBlocks.filter(
+        (block) => block.taskId === id
+      );
 
-    // Delete linked calendar events before removing the task.
-    for (const block of linkedSchedules) {
-      const deleted = await deleteScheduleBlock(block.id);
+      for (const block of linkedSchedules) {
+        const deleted = await deleteScheduleBlock(block.id);
+        if (!isSessionCurrent(requestSession)) return;
 
-      if (!deleted) {
-        window.alert(
-          "The task could not be fully deleted because its calendar event could not be removed. Please try again."
-        );
-        return;
+        if (!deleted) {
+          window.alert(
+            "The task could not be fully deleted because its calendar event could not be removed. Please try again."
+          );
+          return;
+        }
       }
-    }
 
-    deleteTask(id);
+      await deleteTask(id);
+      if (!isSessionCurrent(requestSession)) return;
 
-    if (timer.taskId === id) {
-      setTimer({
-        taskId: null,
-        startedAt: null,
-        elapsedSeconds: 0,
-      });
-    }
+      if (timer.taskId === id) {
+        setTimer({
+          taskId: null,
+          startedAt: null,
+          elapsedSeconds: 0,
+        });
+      }
 
-    if (expandedTaskId === id) {
-      setExpandedTaskId(null);
+      if (expandedTaskId === id) {
+        setExpandedTaskId(null);
+      }
+    } catch (error) {
+      if (isSessionCurrent(requestSession)) {
+        window.alert(error.message || "Unable to delete this task.");
+      }
     }
   }
 
   function handleToggleTask(task) {
-    toggleTask(task.id);
+    const requestSession = session;
+    void toggleTask(task.id).catch((error) => {
+      if (isSessionCurrent(requestSession)) {
+        window.alert(error.message || "Unable to update this task.");
+      }
+    });
 
     if (task.status !== "Completed" && timer.taskId === task.id) {
       setTimer({
@@ -250,8 +276,13 @@ export default function TasksPanel() {
     });
 
     if (task.status === "Pending") {
-      updateTask(task.id, {
+      const requestSession = session;
+      void updateTask(task.id, {
         status: "In progress",
+      }).catch((error) => {
+        if (isSessionCurrent(requestSession)) {
+          window.alert(error.message || "Unable to update this task.");
+        }
       });
     }
   }
@@ -325,7 +356,8 @@ export default function TasksPanel() {
   async function handleScheduleSubmit(event) {
     event.preventDefault();
 
-    if (!schedulingTask || isSavingSchedule) return;
+    if (!schedulingTask || isSavingSchedule || !isSessionCurrent(session)) return;
+    const requestSession = session;
 
     const duration = Number(scheduleForm.duration);
 
@@ -385,6 +417,7 @@ export default function TasksPanel() {
           )
         : await addScheduleBlock(scheduleData);
 
+      if (!isSessionCurrent(requestSession)) return;
       if (!result) {
         setScheduleError(
           "Unable to save this schedule. Check for conflicts and try again."
@@ -394,11 +427,13 @@ export default function TasksPanel() {
 
       setSchedulingTask(null);
     } catch (error) {
-      setScheduleError(
-        error.message || "Unable to save this schedule. Please try again."
-      );
+      if (isSessionCurrent(requestSession)) {
+        setScheduleError(
+          error.message || "Unable to save this schedule. Please try again."
+        );
+      }
     } finally {
-      setIsSavingSchedule(false);
+      if (isSessionCurrent(requestSession)) setIsSavingSchedule(false);
     }
   }
 

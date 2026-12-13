@@ -49,7 +49,7 @@ export default function PlannerPage() {
 
   // Handle logout
   function handleLogout() {
-    logout();
+    void logout();
     navigate("/login", { replace: true });
   }
 
