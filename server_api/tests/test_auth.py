@@ -20,7 +20,7 @@ SECRET = "SyntheticSecret9"
 
 @pytest.fixture
 def client(test_app):
-    with TestClient(test_app) as client:
+    with TestClient(test_app, client=("198.51.100.10", 12345)) as client:
         yield client
 
 
@@ -148,7 +148,7 @@ def test_concurrent_duplicate_email(client, monkeypatch):
     monkeypatch.setattr(auth_routes, "hash_password", synchronized_hash)
 
     def register(email):
-        with closing(TestClient(client.app)) as peer:
+        with closing(TestClient(client.app, client=("198.51.100.11", 12345))) as peer:
             return peer.post(f"{AUTH}/register", json={**ACCOUNT, "email": email})
 
     with ThreadPoolExecutor(2) as executor:
@@ -178,7 +178,9 @@ def test_registration_statement_failure_rolls_back(client, table):
             f"CREATE TRIGGER fail_insert BEFORE INSERT ON {table} "
             "FOR EACH ROW EXECUTE FUNCTION fail_insert_test()"
         )
-    with TestClient(client.app, raise_server_exceptions=False) as peer:
+    with TestClient(
+        client.app, raise_server_exceptions=False, client=("198.51.100.10", 12345)
+    ) as peer:
         response = peer.post(f"{AUTH}/register", json=ACCOUNT)
     assert response.status_code == 500
     assert "internal test failure" not in response.text
@@ -218,7 +220,9 @@ def test_auth_writes_fail_before_success_if_commit_fails(client, operation, even
             f"CREATE TRIGGER fail_commit AFTER {event} ON sessions "
             "FOR EACH ROW EXECUTE FUNCTION fail_commit_test()"
         )
-    with TestClient(client.app, raise_server_exceptions=False) as peer:
+    with TestClient(
+        client.app, raise_server_exceptions=False, client=("198.51.100.10", 12345)
+    ) as peer:
         failed = peer.post(f"{AUTH}/{operation}", json=payload, headers=headers)
     assert failed.status_code == 500
     assert "FOREIGN KEY" not in failed.text
@@ -275,7 +279,7 @@ def test_concurrent_logout_revokes_the_session_once(client, monkeypatch):
         return security.utcnow()
 
     def logout():
-        with closing(TestClient(client.app)) as peer:
+        with closing(TestClient(client.app, client=("198.51.100.12", 12345))) as peer:
             return peer.post(f"{AUTH}/logout", headers=headers)
 
     with monkeypatch.context() as patch:
@@ -298,6 +302,9 @@ def test_concurrent_logout_revokes_the_session_once(client, monkeypatch):
     ("register", {"name": "x" * 61}, {"name"}),
     ("register", {"email": "x" * 248 + "@y.test"}, {"email"}),
     ("register", {"email": "invalid-address"}, {"email"}),
+    ("register", {"name": "Ada" + chr(0) + "Okafor"}, {"name"}),
+    ("register", {"email": "a" + chr(0) + "da@example.test"}, {"email"}),
+    ("login", {"email": "a" + chr(0) + "da@example.test"}, {"email"}),
     ("register", {"password": "Short9"}, {"password"}),
     ("register", {"password": SECRET * 10}, {"password"}),
     ("register", {"password": "lowercase9"}, {"password"}),
@@ -422,8 +429,8 @@ def test_auth_openapi_and_startup(client, test_settings):
     schema = client.get("/openapi.json").json()
     assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
     for path, method, codes in (
-        ("register", "post", {"201", "409", "422"}),
-        ("login", "post", {"200", "401", "422"}),
+        ("register", "post", {"201", "409", "422", "429", "503"}),
+        ("login", "post", {"200", "401", "422", "429", "503"}),
         ("me", "get", {"200", "401"}),
         ("logout", "post", {"204", "401"}),
     ):

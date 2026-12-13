@@ -94,34 +94,48 @@ and port. Restart the API after changing its environment.
 ### Render deployment
 
 The repository root contains a `render.yaml` blueprint that creates a Python web
-service and a Render PostgreSQL database. In the Render dashboard:
+service and a Render PostgreSQL database. Secure production startup requires
+`ENVIRONMENT=production`, `DATABASE_URL`, `CORS_ORIGINS`,
+`AUTH_RATE_LIMIT_HMAC_KEY`, and `TRUSTED_PROXY_CIDRS`. The blueprint sets the
+environment and database connection; configure the remaining values in the
+Render dashboard before deploying:
 
-1. Create a new **Blueprint** from this repository.
-2. Set `CORS_ORIGINS` to your deployed frontend origin.
-3. Set `GEMINI_API_KEY` if you want the AI routes enabled.
-4. Leave `DATABASE_URL` to the value injected from the Render database.
+1. Set `CORS_ORIGINS` to the exact deployed frontend origin(s).
+2. Generate a dedicated key on a trusted local machine with
+   `python -c "import secrets; print(secrets.token_hex(32))"`. Enter the resulting
+   64-hex-character value as `AUTH_RATE_LIMIT_HMAC_KEY` in Render's secret
+   environment settings. Do not put the value in source control, a ticket, or
+   logs. Configure the identical key on every instance; do not generate one at
+   process startup. Rotation resets the limiter's ability to match prior
+   digests, so coordinate rotation across all instances.
+3. Verify the actual deployment proxy addresses and whether the proxy overwrites
+   or appends `X-Forwarded-For`. Configure only the verified direct-proxy
+   addresses/CIDRs in `TRUSTED_PROXY_CIDRS`; do not guess Render's topology or
+   configure a blanket range. Uvicorn proxy-header processing is disabled so
+   only the application's explicitly trusted-proxy middleware interprets that
+   header.
+4. Leave `DATABASE_URL` linked to the Render PostgreSQL database. Use its
+   Internal Database URL when the services share a region.
+5. Set `GEMINI_API_KEY` only if AI routes should be enabled; it is not required
+   for authentication hardening.
 
-If you create the services manually instead, use:
-
-```env
-ENVIRONMENT=production
-API_PREFIX=/api
-CORS_ORIGINS=https://your-frontend.vercel.app
-DATABASE_URL=postgresql://USER:PASSWORD@HOST/DATABASE
-SESSION_EXPIRE_DAYS=7
-```
-
-Use the Render PostgreSQL **Internal Database URL** when the web service and
-database are in the same region. It is faster and does not require SSL. Use the
-**External Database URL** (with `?sslmode=require`) only from outside Render.
+If creating services manually, provide the same required variables. The
+`AUTH_LOGIN_IP_LIMIT`, `AUTH_LOGIN_IP_EMAIL_LIMIT`, `AUTH_LOGIN_EMAIL_LIMIT`,
+`AUTH_LOGIN_WINDOW_SECONDS`, `AUTH_REGISTER_IP_LIMIT`,
+`AUTH_REGISTER_EMAIL_LIMIT`, `AUTH_REGISTER_WINDOW_SECONDS`, and
+`AUTH_RATE_LIMIT_MAX_ROWS` settings are optional validated overrides; defaults
+are 20/10/50 login attempts per 900 seconds, 10/3 registration attempts per
+3600 seconds, and 100,000 active counter rows. Missing or malformed HMAC-key
+configuration makes authentication admission fail closed; production also
+fails startup if the key or trusted proxy list is absent or invalid.
 
 Render service settings:
 
 - Root directory: `server_api`
 - Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port $PORT`
+- Start command: `uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port $PORT --no-proxy-headers`
 - Health check path: `/health`
-- One instance (the AI usage limiter is process-local)
+- One instance is still recommended because the separate AI usage limiter is process-local; authentication limits are PostgreSQL-backed and shared across instances.
 
 Set the frontend's build-time `VITE_API_URL` to `http://localhost:8000`
 locally or to the public HTTPS Render base URL in production. Use the base
@@ -238,7 +252,8 @@ values and request bodies are omitted, including for malformed JSON.
 
 ## Database
 
-PostgreSQL stores four tables: `users`, `sessions`, `tasks`, and `subtasks`:
+PostgreSQL stores `users`, `sessions`, `auth_rate_limits`,
+`auth_rate_limit_capacity`, `tasks`, and `subtasks`:
 
 ```text
 users
@@ -246,6 +261,13 @@ users
 
 sessions
   token_hash (primary key), user_id, created_at, expires_at
+
+auth_rate_limits
+  scope, HMAC key digest, fixed-window duration/start/expiry, attempts
+  (composite primary key; indexed expiry; bounded active-row count)
+
+auth_rate_limit_capacity
+  singleton active-row counter used to enforce the configured table bound
 
 tasks
   id (UUID text), user_id, title, description, category, priority, status,
@@ -255,11 +277,15 @@ subtasks
   id (UUID text), task_id, title, estimated_minutes, position, completed_at
 ```
 
-Tables and indexes are created with `CREATE ... IF NOT EXISTS` on startup.
-There is no migration framework: an incompatible pre-existing task schema is
-not migrated. `token_hash` is the SHA-256 digest of the bearer token. Expired
-sessions are rejected by `/api/auth/me` and removed when encountered. Dropping
-the database resets all accounts.
+Tables and indexes are created additively with `CREATE ... IF NOT EXISTS` on
+startup. The authentication limiter tables have their own checks, composite
+primary key, expiry index, and capacity singleton; this additive schema is
+suitable for incorporation into Phase 1.4's migration baseline. No separate
+migration framework is introduced here, and an incompatible pre-existing
+business-table schema is not migrated. `token_hash` is the SHA-256 digest of the
+bearer token. Expired sessions and limiter rows are removed in bounded batches
+of at most 500 each at startup and every 15 minutes. Dropping the database resets
+all accounts and limiter state.
 
 ## Project structure
 
@@ -847,6 +873,25 @@ autouse fixture tree.
 Use a separate runner invocation for each independent run. Linux CI can use
 the same commands with the server tools installed on an unprivileged runner,
 without an application database service or application credentials.
+
+#### Phase 1.3 verification record
+
+The complete backend suite was verified in three disjoint disposable-PostgreSQL
+runs, partitioned by test module:
+
+| Group | Test modules | Passed |
+| --- | --- | ---: |
+| Authentication, limiter, lifecycle, database, CORS and startup | `test_auth.py`, `test_auth_rate_limit.py`, `test_cleanup_lifecycle.py`, `test_database.py`, `test_cors.py`, `test_ai_startup.py` | 152 |
+| Tasks, subtasks and Do-Next | `test_tasks.py`, `test_subtasks.py`, `test_do_next.py`, `test_do_next_integration.py` | 291 |
+| AI breakdown, extraction, provider, image and smoke regressions | `test_breakdown.py`, `test_extraction.py`, `test_gemini_provider.py`, `test_image_extraction.py`, `test_provider_lifecycle.py`, `test_smoke_ai.py` | 345 |
+
+The module sets are disjoint and cover all 16 backend test modules; the total is
+788 passing tests. An earlier one-shot full-suite run stopped after 329 completed
+tests while the disposable-PostgreSQL wrapper was provisioning its database.
+No application assertion failure was reported, and the exact provisioning cause
+was not established. The three fresh, module-partitioned runs above completed
+successfully. Investigate wrapper provisioning lifecycle/run records if this
+recurs; do not bypass the wrapper or target an application database.
 
 #### Interrupted runs
 

@@ -14,6 +14,12 @@ def normalize_email(value: str) -> str:
     return value.strip().lower()
 
 
+def reject_nul(value: object) -> object:
+    if isinstance(value, str) and "\x00" in value:
+        raise PydanticCustomError("nul_character", "NUL characters are not allowed")
+    return value
+
+
 class UserPublic(BaseModel):
     id: int
     name: str
@@ -29,11 +35,13 @@ class RegisterRequest(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def trim_name(cls, value: object) -> object:
+        value = reject_nul(value)
         return value.strip() if isinstance(value, str) else value
 
     @field_validator("email", mode="before")
     @classmethod
     def normalize_registration_email(cls, value: object) -> object:
+        value = reject_nul(value)
         return normalize_email(value) if isinstance(value, str) else value
 
     @field_validator("email")
@@ -57,10 +65,11 @@ class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def normalize_login_email(cls, value: str) -> str:
-        return normalize_email(value)
+    def normalize_login_email(cls, value: object) -> object:
+        value = reject_nul(value)
+        return normalize_email(value) if isinstance(value, str) else value
 
 
 class AuthResponse(BaseModel):

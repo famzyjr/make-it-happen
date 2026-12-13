@@ -90,7 +90,10 @@ def test_fresh_startup_twice(database_url, test_app):
                     "WHERE table_schema = 'public'"
                 )
             }
-            assert {"users", "sessions", "tasks", "subtasks"} <= tables
+            assert {
+                "users", "sessions", "tasks", "subtasks",
+                "auth_rate_limits", "auth_rate_limit_capacity",
+            } <= tables
             foreign_keys = db.execute(
                 "SELECT count(*) AS count FROM information_schema.table_constraints "
                 "WHERE constraint_type = 'FOREIGN KEY' AND table_schema = 'public'"
@@ -110,6 +113,10 @@ def test_fresh_startup_twice(database_url, test_app):
                 "UNIQUE" in definition and "task_id" in definition and "position" in definition
                 for definition in unique_defs
             )
+            limiter_index = db.execute(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_auth_rate_limits_expires_at'"
+            ).fetchone()["indexdef"]
+            assert "(expires_at)" in limiter_index
 
 
 def test_auth_upgrade_and_session_usable_twice(database_url, test_app):
@@ -131,7 +138,7 @@ def test_auth_upgrade_and_session_usable_twice(database_url, test_app):
         before = snapshot(db)
         schema_before = schema(db)
     for _ in range(2):
-        with TestClient(test_app) as client:
+        with TestClient(test_app, client=("198.51.100.20", 12345)) as client:
             response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
             assert response.status_code == 200
             assert response.json() == dict(id=7, name="Existing User", email="existing@example.test", created_at=NOW)
@@ -139,7 +146,7 @@ def test_auth_upgrade_and_session_usable_twice(database_url, test_app):
             assert snapshot(db) == before
             assert schema(db) == schema_before
             assert db.execute("SELECT count(*) AS count FROM tasks").fetchone()["count"] == 0
-    with TestClient(test_app) as client:
+    with TestClient(test_app, client=("198.51.100.20", 12345)) as client:
         response = client.post("/api/auth/login", json={"email": "existing@example.test", "password": password})
         assert response.status_code == 200
         headers = {"Authorization": f"Bearer {response.json()['access_token']}"}

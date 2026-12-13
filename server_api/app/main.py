@@ -1,14 +1,17 @@
 
 """FastAPI application entry point."""
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
+from .client_ip import TrustedProxyClientIPMiddleware
 from .config import settings
-from .database import DatabaseError, init_db
+from .database import DatabaseError, cleanup_expired_rows, init_db
 from .routers import (
     auth,
     captures,
@@ -20,15 +23,50 @@ from .routers import (
 )
 
 
+logger = logging.getLogger(__name__)
+CLEANUP_INTERVAL_SECONDS = 15 * 60
+
+
+async def _cleanup_loop() -> None:
+    while True:
+        await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
+        worker = asyncio.create_task(asyncio.to_thread(cleanup_expired_rows))
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Let the bounded database batch finish before application shutdown.
+            with suppress(Exception):
+                await worker
+            raise
+        except Exception:
+            # Cleanup is best-effort; avoid logging driver errors that may expose DSNs.
+            logger.warning("Periodic expired-session cleanup failed.")
+
+
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     """Initialize application resources during startup."""
     try:
         init_db()
     except DatabaseError:
         # ASGI servers log the lifespan traceback. Driver errors can contain DSN details.
         raise RuntimeError("Could not initialize the application database.") from None
-    yield
+
+    try:
+        cleanup_expired_rows()
+    except Exception:
+        # Startup remains available when best-effort retention cleanup fails.
+        logger.warning("Startup expired-session cleanup failed.")
+
+    cleanup_task = asyncio.create_task(_cleanup_loop())
+    application.state.cleanup_task = cleanup_task
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup_task
+        application.state.cleanup_task = None
 
 
 app = FastAPI(
@@ -42,6 +80,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+# Uvicorn proxy-header processing is disabled in deployment; only this middleware
+# interprets X-Forwarded-For, and only when the direct peer is explicitly trusted.
+app.add_middleware(
+    TrustedProxyClientIPMiddleware,
+    trusted_proxy_networks=settings.trusted_proxy_networks,
+)
 
 # Configure Cross-Origin Resource Sharing.
 app.add_middleware(

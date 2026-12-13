@@ -9,6 +9,10 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from .config import settings
+from .security import to_iso, utcnow
+
+SESSION_CLEANUP_BATCH_SIZE = 500
+AUTH_LIMIT_CLEANUP_BATCH_SIZE = 500
 
 
 # Used by the task and other persistence modules.
@@ -36,6 +40,33 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id
 
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
     ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    scope TEXT NOT NULL CHECK (
+        scope IN (
+            'login_ip',
+            'login_ip_email',
+            'login_email',
+            'register_ip',
+            'register_email'
+        )
+    ),
+    key_digest TEXT NOT NULL CHECK (key_digest ~ '^[0-9a-f]{64}$'),
+    window_seconds INTEGER NOT NULL CHECK (window_seconds > 0),
+    window_start TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    CHECK (expires_at > window_start),
+    PRIMARY KEY (scope, key_digest, window_seconds, window_start)
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_expires_at
+    ON auth_rate_limits (expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_rate_limit_capacity (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    active_rows INTEGER NOT NULL CHECK (active_rows >= 0)
+);
 
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY NOT NULL,
@@ -149,6 +180,56 @@ def get_db() -> Iterator[Connection]:
         yield connection
 
 
+def cleanup_expired_rows(now=None) -> tuple[int, int]:
+    """Delete at most one indexed batch of expired sessions and auth counters."""
+
+    session_cutoff = to_iso(now or utcnow())
+    with db_session() as connection:
+        expired_sessions = connection.execute(
+            """
+            WITH expired AS (
+                SELECT ctid
+                FROM sessions
+                WHERE expires_at <= %s
+                ORDER BY expires_at, token_hash
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM sessions AS session
+            USING expired
+            WHERE session.ctid = expired.ctid
+            """,
+            (session_cutoff, SESSION_CLEANUP_BATCH_SIZE),
+        ).rowcount
+        expired_limits = connection.execute(
+            """
+            WITH expired AS (
+                SELECT ctid
+                FROM auth_rate_limits
+                WHERE expires_at <= statement_timestamp()
+                ORDER BY expires_at, scope, key_digest
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+            ), deleted AS (
+                DELETE FROM auth_rate_limits AS rate_limit
+                USING expired
+                WHERE rate_limit.ctid = expired.ctid
+                RETURNING 1
+            ), adjusted AS (
+                UPDATE auth_rate_limit_capacity
+                SET active_rows = GREATEST(
+                    0, active_rows - (SELECT count(*) FROM deleted)
+                )
+                WHERE id = 1
+                RETURNING active_rows
+            )
+            SELECT count(*) AS deleted_count FROM deleted
+            """,
+            (AUTH_LIMIT_CLEANUP_BATCH_SIZE,),
+        ).fetchone()["deleted_count"]
+    return expired_sessions, expired_limits
+
+
 def init_db() -> None:
     """Create the tables needed by the application."""
 
@@ -158,3 +239,10 @@ def init_db() -> None:
 
             if statement:
                 connection.execute(statement)
+        connection.execute(
+            """
+            INSERT INTO auth_rate_limit_capacity (id, active_rows)
+            VALUES (1, 0)
+            ON CONFLICT (id) DO NOTHING
+            """
+        )

@@ -125,7 +125,7 @@ def api(test_app, initialized_database, fake_provider):
     app.dependency_overrides[get_extraction_service] = lambda: service
     app.dependency_overrides[get_usage_limiter] = lambda: limiter
     try:
-        with TestClient(app) as client:
+        with TestClient(app, client=("198.51.100.10", 12345)) as client:
             yield client
     finally:
         app.dependency_overrides.clear()
@@ -149,6 +149,7 @@ def test_settings(monkeypatch, verification_target):
             cors_origins="http://localhost:5173",
             database_url=UNBOUND_DATABASE_URL,
             session_expire_days=7,
+            auth_rate_limit_hmac_key="ab" * 32,
         )
     # Explicit values take precedence over environment variables and dotenv files.
     # Patch the shared object so existing database/auth imports see these values.
