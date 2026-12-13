@@ -55,6 +55,7 @@ npm run dev       # Start Vite with hot reload
 npm run build     # Production build into dist/
 npm run preview   # Serve the production build locally
 npm run lint      # Run ESLint
+npm test          # Run mocked frontend regression tests
 ```
 
 ## Routes
@@ -82,14 +83,17 @@ The frontend talks to the FastAPI auth API through
 | Validate session | `GET /api/auth/me` |
 | Logout | `POST /api/auth/logout` |
 
-`src/context/AuthContext.jsx` owns the session:
+`src/context/AuthContext.jsx` owns the bearer session. The token is stored under
+`make-it-happen-token` and validated with `/api/auth/me` before protected data is
+loaded. Authenticated providers are mounted beneath a session-keyed boundary;
+protected requests capture that session's bearer token and reject stale results.
+Logout clears local session state immediately, then reports whether server
+revocation was confirmed.
 
-1. On login or registration, it stores `{ token, user }` in `localStorage`
-   under `make-it-happen-auth`.
-2. On page load, it calls `/api/auth/me` to confirm the token is still valid.
-3. It exposes `user`, `token`, `isAuthenticated`, `isLoading`, `login`,
-   `register`, and `logout`.
-4. Logout revokes the server session and clears local storage.
+Unsaved Capture inbox items, AI conversations, and AI schedule proposals are
+session-memory-only. They are discarded when the session ends and do not survive
+a page reload. Schedules and tasks already saved through the backend remain
+available to their authenticated owner.
 
 Register and login forms validate input with Zod before submitting. Server
 errors such as duplicate emails or invalid credentials are shown in the form.

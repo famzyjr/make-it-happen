@@ -1,251 +1,172 @@
-
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
 import { useAuth } from "./AuthContext";
-
 import {
-  getSchedules,
-  createSchedule,
   approveScheduleProposal,
-  updateSchedule,
-  deleteSchedule,
+  createSchedule,
   deleteAllSchedules,
+  deleteSchedule,
+  getSchedules,
+  updateSchedule,
 } from "../services/scheduleService";
+import { SessionChangedError } from "../services/api";
+import { isSessionCurrent } from "../services/sessionUtils";
 
 const ScheduleContext = createContext(null);
 
-function getCacheKey(userId) {
-  return `make-it-happen-schedules-${userId}`;
-}
-
-function readScheduleCache(userId) {
-  if (!userId) return [];
-
-  try {
-    const cached = localStorage.getItem(getCacheKey(userId));
-    return cached ? JSON.parse(cached) : [];
-  } catch (error) {
-    console.error("Unable to read schedule cache:", error);
-    return [];
-  }
-}
-
-function saveScheduleCache(userId, schedules) {
-  if (!userId) return;
-
-  try {
-    localStorage.setItem(
-      getCacheKey(userId),
-      JSON.stringify(schedules)
-    );
-  } catch (error) {
-    console.error("Unable to save schedule cache:", error);
-  }
+function combinedSignal(session, signal) {
+  if (!signal) return session.signal;
+  if (signal === session.signal) return signal;
+  return AbortSignal.any([session.signal, signal]);
 }
 
 export function ScheduleProvider({ children }) {
-  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
-
-  const userId = user?.id;
-
+  const { session } = useAuth();
   const [scheduleBlocks, setScheduleBlocks] = useState([]);
   const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
   const [scheduleError, setScheduleError] = useState("");
+  const requestVersion = useRef(0);
 
-  // Restore cached schedules, then synchronise with PostgreSQL.
-  const refreshSchedules = useCallback(async () => {
-    if (isAuthLoading) return null;
+  const refreshSchedules = useCallback(async (signal) => {
+    const requestSession = session;
+    const version = ++requestVersion.current;
 
-    if (!isAuthenticated || !userId) {
-      setScheduleBlocks([]);
-      setIsLoadingSchedules(false);
-      setScheduleError("");
-      return [];
-    }
+    if (!isSessionCurrent(requestSession)) return null;
 
-    // Display cached schedules immediately.
-    const cachedSchedules = readScheduleCache(userId);
-    setScheduleBlocks(cachedSchedules);
-
+    setScheduleBlocks([]);
     setIsLoadingSchedules(true);
     setScheduleError("");
 
+    const isCurrentRequest = () =>
+      requestVersion.current === version && isSessionCurrent(requestSession);
+
     try {
-      const schedules = await getSchedules();
+      const schedules = await getSchedules(
+        requestSession,
+        combinedSignal(requestSession, signal)
+      );
 
-      // Update the UI and local cache with the latest server data.
+      if (!isCurrentRequest()) return null;
       setScheduleBlocks(schedules);
-      saveScheduleCache(userId, schedules);
-
       return schedules;
     } catch (error) {
-      // Keep cached schedules visible if the server is unavailable.
-      setScheduleError(
-        error.message || "Unable to synchronise your schedule."
-      );
-
+      if (isCurrentRequest()) {
+        setScheduleError(error.message || "Unable to load your schedule.");
+      }
       return null;
     } finally {
-      setIsLoadingSchedules(false);
+      if (isCurrentRequest()) setIsLoadingSchedules(false);
     }
-  }, [isAuthLoading, isAuthenticated, userId]);
+  }, [session]);
 
   useEffect(() => {
-    if (isAuthLoading) {
-      setIsLoadingSchedules(true);
-      return;
-    }
+    const controller = new AbortController();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshSchedules(controller.signal);
+    });
 
-    if (!isAuthenticated || !userId) {
-      setScheduleBlocks([]);
-      setIsLoadingSchedules(false);
-      setScheduleError("");
-      return;
-    }
+    return () => {
+      active = false;
+      requestVersion.current += 1;
+      controller.abort();
+    };
+  }, [refreshSchedules]);
 
-    refreshSchedules();
-  }, [isAuthLoading, isAuthenticated, userId, refreshSchedules]);
+  function requireCurrentSession() {
+    if (!isSessionCurrent(session)) throw new SessionChangedError();
+    return session;
+  }
 
-  // Create one manually scheduled activity.
-  async function addScheduleBlock(block) {
+  async function runMutation(request, apply, fallbackMessage) {
+    const requestSession = requireCurrentSession();
     setScheduleError("");
 
     try {
-      const newBlock = await createSchedule(block);
-
-      setScheduleBlocks((current) => {
-        const updated = [...current, newBlock];
-        saveScheduleCache(userId, updated);
-        return updated;
-      });
-
-      return newBlock;
+      const result = await request(requestSession);
+      if (!isSessionCurrent(requestSession)) return { ok: false, value: null };
+      apply(result);
+      return { ok: true, value: result };
     } catch (error) {
-      setScheduleError(
-        error.message || "Unable to save this event."
-      );
-      return null;
+      if (!isSessionCurrent(requestSession)) return { ok: false, value: null };
+      setScheduleError(error.message || fallbackMessage);
+      return { ok: false, value: null };
     }
   }
 
-  // Save an approved AI-generated proposal.
-  async function addScheduleBlocks(blocks) {
-    setScheduleError("");
-
-    try {
-      const newBlocks = await approveScheduleProposal(blocks);
-
-      setScheduleBlocks((current) => {
-        const updated = [...current, ...newBlocks];
-        saveScheduleCache(userId, updated);
-        return updated;
-      });
-
-      return newBlocks;
-    } catch (error) {
-      setScheduleError(
-        error.message || "Unable to approve this schedule."
-      );
-      return null;
-    }
+  function addScheduleBlock(block) {
+    return runMutation(
+      (requestSession) => createSchedule(block, requestSession),
+      (created) => setScheduleBlocks((current) => [...current, created]),
+      "Unable to save this event."
+    ).then((result) => result.ok ? result.value : null);
   }
 
-  // Update an existing calendar event.
-  async function updateScheduleBlock(id, updates) {
-    setScheduleError("");
-
-    try {
-      const updatedBlock = await updateSchedule(id, updates);
-
-      setScheduleBlocks((current) => {
-        const updated = current.map((block) =>
-          block.id === id ? updatedBlock : block
-        );
-
-        saveScheduleCache(userId, updated);
-        return updated;
-      });
-
-      return updatedBlock;
-    } catch (error) {
-      setScheduleError(
-        error.message || "Unable to update this event."
-      );
-      return null;
-    }
+  function addScheduleBlocks(blocks) {
+    return runMutation(
+      (requestSession) => approveScheduleProposal(blocks, requestSession),
+      (created) => setScheduleBlocks((current) => [...current, ...created]),
+      "Unable to approve this schedule."
+    ).then((result) => result.ok ? result.value : null);
   }
 
-  // Delete one calendar event.
+  function updateScheduleBlock(id, updates) {
+    return runMutation(
+      (requestSession) => updateSchedule(id, updates, requestSession),
+      (updated) =>
+        setScheduleBlocks((current) =>
+          current.map((block) => (block.id === id ? updated : block))
+        ),
+      "Unable to update this event."
+    ).then((result) => result.ok ? result.value : null);
+  }
+
   async function deleteScheduleBlock(id) {
-    setScheduleError("");
+    const result = await runMutation(
+      (requestSession) => deleteSchedule(id, requestSession),
+      () => setScheduleBlocks((current) => current.filter((block) => block.id !== id)),
+      "Unable to delete this event."
+    );
 
-    try {
-      await deleteSchedule(id);
-
-      setScheduleBlocks((current) => {
-        const updated = current.filter(
-          (block) => block.id !== id
-        );
-
-        saveScheduleCache(userId, updated);
-        return updated;
-      });
-
-      return true;
-    } catch (error) {
-      setScheduleError(
-        error.message || "Unable to delete this event."
-      );
-      return false;
-    }
+    return result.ok;
   }
 
-  // Delete all calendar events for the signed-in user.
   async function clearSchedule() {
-    setScheduleError("");
+    const result = await runMutation(
+      (requestSession) => deleteAllSchedules(requestSession),
+      () => setScheduleBlocks([]),
+      "Unable to clear your schedule."
+    );
 
-    try {
-      await deleteAllSchedules();
-
-      setScheduleBlocks([]);
-      saveScheduleCache(userId, []);
-
-      return true;
-    } catch (error) {
-      setScheduleError(
-        error.message || "Unable to clear your schedule."
-      );
-      return false;
-    }
+    return result.ok;
   }
 
   function clearScheduleError() {
-    setScheduleError("");
+    if (isSessionCurrent(session)) setScheduleError("");
   }
 
+  const value = {
+    scheduleBlocks,
+    isLoadingSchedules,
+    scheduleError,
+    refreshSchedules,
+    clearScheduleError,
+    addScheduleBlock,
+    addScheduleBlocks,
+    updateScheduleBlock,
+    deleteScheduleBlock,
+    clearSchedule,
+  };
+
   return (
-    <ScheduleContext.Provider
-      value={{
-        scheduleBlocks,
-        isLoadingSchedules,
-        scheduleError,
-        refreshSchedules,
-        clearScheduleError,
-        addScheduleBlock,
-        addScheduleBlocks,
-        updateScheduleBlock,
-        deleteScheduleBlock,
-        clearSchedule,
-      }}
-    >
-      {children}
-    </ScheduleContext.Provider>
+    <ScheduleContext.Provider value={value}>{children}</ScheduleContext.Provider>
   );
 }
 
@@ -253,9 +174,7 @@ export function useSchedule() {
   const context = useContext(ScheduleContext);
 
   if (!context) {
-    throw new Error(
-      "useSchedule must be used inside ScheduleProvider"
-    );
+    throw new Error("useSchedule must be used inside ScheduleProvider");
   }
 
   return context;

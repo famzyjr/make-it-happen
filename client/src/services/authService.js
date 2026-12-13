@@ -1,24 +1,26 @@
+import { apiRequest } from "./api";
 
-import { apiRequest } from "../services/api";
-
-export function registerUser(userData) {
+export function registerUser(userData, signal) {
   return apiRequest("/api/auth/register", {
     method: "POST",
     body: JSON.stringify(userData),
+    signal,
   });
 }
 
-export function loginUser(credentials) {
+export function loginUser(credentials, signal) {
   return apiRequest("/api/auth/login", {
     method: "POST",
     body: JSON.stringify(credentials),
+    signal,
   });
 }
 
-export function getCurrentUser(token) {
+export function getCurrentUser(token, signal) {
   return apiRequest("/api/auth/me", {
     method: "GET",
     token,
+    signal,
   });
 }
 

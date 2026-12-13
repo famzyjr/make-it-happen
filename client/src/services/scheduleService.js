@@ -1,4 +1,3 @@
-
 import { apiRequest } from "./api";
 
 function mapSchedule(schedule) {
@@ -25,21 +24,23 @@ function toApiSchedule(schedule) {
   };
 }
 
-export async function getSchedules() {
-  const result = await apiRequest("/api/schedules");
+export async function getSchedules(session, signal) {
+  const result = await apiRequest("/api/schedules", { session, signal });
   return (result.items || []).map(mapSchedule);
 }
 
-export async function createSchedule(schedule) {
+export async function createSchedule(schedule, session, signal) {
   const result = await apiRequest("/api/schedules", {
     method: "POST",
     body: JSON.stringify(toApiSchedule(schedule)),
+    session,
+    signal,
   });
 
   return mapSchedule(result);
 }
 
-export async function approveScheduleProposal(items) {
+export async function approveScheduleProposal(items, session, signal) {
   const result = await apiRequest("/api/schedules/batch", {
     method: "POST",
     body: JSON.stringify({
@@ -51,46 +52,46 @@ export async function approveScheduleProposal(items) {
         category: item.category || "Personal",
       })),
     }),
+    session,
+    signal,
   });
 
   return (result.items || []).map(mapSchedule);
 }
 
-export async function updateSchedule(id, updates) {
+export async function updateSchedule(id, updates, session, signal) {
   const payload = {};
 
   if (updates.title !== undefined) payload.title = updates.title;
   if (updates.date !== undefined) payload.date = updates.date;
-  if (updates.startTime !== undefined) {
-    payload.start_time = updates.startTime;
-  }
-  if (updates.endTime !== undefined) {
-    payload.end_time = updates.endTime;
-  }
-  if (updates.category !== undefined) {
-    payload.category = updates.category;
-  }
+  if (updates.startTime !== undefined) payload.start_time = updates.startTime;
+  if (updates.endTime !== undefined) payload.end_time = updates.endTime;
+  if (updates.category !== undefined) payload.category = updates.category;
 
   const result = await apiRequest(
     `/api/schedules/${encodeURIComponent(id)}`,
     {
       method: "PATCH",
       body: JSON.stringify(payload),
+      session,
+      signal,
     }
   );
 
   return mapSchedule(result);
 }
 
-export async function deleteSchedule(id) {
+export function deleteSchedule(id, session, signal) {
   return apiRequest(
     `/api/schedules/${encodeURIComponent(id)}`,
-    { method: "DELETE" }
+    { method: "DELETE", session, signal }
   );
 }
 
-export async function deleteAllSchedules() {
+export function deleteAllSchedules(session, signal) {
   return apiRequest("/api/schedules", {
     method: "DELETE",
+    session,
+    signal,
   });
 }
