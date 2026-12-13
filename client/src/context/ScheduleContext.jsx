@@ -7,6 +7,8 @@ import {
   useState,
 } from "react";
 
+import { useAuth } from "./AuthContext";
+
 import {
   getSchedules,
   createSchedule,
@@ -18,30 +20,97 @@ import {
 
 const ScheduleContext = createContext(null);
 
+function getCacheKey(userId) {
+  return `make-it-happen-schedules-${userId}`;
+}
+
+function readScheduleCache(userId) {
+  if (!userId) return [];
+
+  try {
+    const cached = localStorage.getItem(getCacheKey(userId));
+    return cached ? JSON.parse(cached) : [];
+  } catch (error) {
+    console.error("Unable to read schedule cache:", error);
+    return [];
+  }
+}
+
+function saveScheduleCache(userId, schedules) {
+  if (!userId) return;
+
+  try {
+    localStorage.setItem(
+      getCacheKey(userId),
+      JSON.stringify(schedules)
+    );
+  } catch (error) {
+    console.error("Unable to save schedule cache:", error);
+  }
+}
+
 export function ScheduleProvider({ children }) {
+  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+
+  const userId = user?.id;
+
   const [scheduleBlocks, setScheduleBlocks] = useState([]);
   const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
   const [scheduleError, setScheduleError] = useState("");
 
+  // Restore cached schedules, then synchronise with PostgreSQL.
   const refreshSchedules = useCallback(async () => {
+    if (isAuthLoading) return null;
+
+    if (!isAuthenticated || !userId) {
+      setScheduleBlocks([]);
+      setIsLoadingSchedules(false);
+      setScheduleError("");
+      return [];
+    }
+
+    // Display cached schedules immediately.
+    const cachedSchedules = readScheduleCache(userId);
+    setScheduleBlocks(cachedSchedules);
+
     setIsLoadingSchedules(true);
     setScheduleError("");
 
     try {
       const schedules = await getSchedules();
+
+      // Update the UI and local cache with the latest server data.
       setScheduleBlocks(schedules);
+      saveScheduleCache(userId, schedules);
+
       return schedules;
     } catch (error) {
-      setScheduleError(error.message || "Unable to load your schedule.");
+      // Keep cached schedules visible if the server is unavailable.
+      setScheduleError(
+        error.message || "Unable to synchronise your schedule."
+      );
+
       return null;
     } finally {
       setIsLoadingSchedules(false);
     }
-  }, []);
+  }, [isAuthLoading, isAuthenticated, userId]);
 
   useEffect(() => {
+    if (isAuthLoading) {
+      setIsLoadingSchedules(true);
+      return;
+    }
+
+    if (!isAuthenticated || !userId) {
+      setScheduleBlocks([]);
+      setIsLoadingSchedules(false);
+      setScheduleError("");
+      return;
+    }
+
     refreshSchedules();
-  }, [refreshSchedules]);
+  }, [isAuthLoading, isAuthenticated, userId, refreshSchedules]);
 
   // Create one manually scheduled activity.
   async function addScheduleBlock(block) {
@@ -50,33 +119,39 @@ export function ScheduleProvider({ children }) {
     try {
       const newBlock = await createSchedule(block);
 
-      setScheduleBlocks((current) => [
-        newBlock,
-        ...current,
-      ]);
+      setScheduleBlocks((current) => {
+        const updated = [...current, newBlock];
+        saveScheduleCache(userId, updated);
+        return updated;
+      });
 
       return newBlock;
     } catch (error) {
-      setScheduleError(error.message || "Unable to save this event.");
+      setScheduleError(
+        error.message || "Unable to save this event."
+      );
       return null;
     }
   }
 
-  // Save an entire AI-generated proposal.
+  // Save an approved AI-generated proposal.
   async function addScheduleBlocks(blocks) {
     setScheduleError("");
 
     try {
       const newBlocks = await approveScheduleProposal(blocks);
 
-      setScheduleBlocks((current) => [
-        ...newBlocks,
-        ...current,
-      ]);
+      setScheduleBlocks((current) => {
+        const updated = [...current, ...newBlocks];
+        saveScheduleCache(userId, updated);
+        return updated;
+      });
 
       return newBlocks;
     } catch (error) {
-      setScheduleError(error.message || "Unable to approve this schedule.");
+      setScheduleError(
+        error.message || "Unable to approve this schedule."
+      );
       return null;
     }
   }
@@ -88,15 +163,20 @@ export function ScheduleProvider({ children }) {
     try {
       const updatedBlock = await updateSchedule(id, updates);
 
-      setScheduleBlocks((current) =>
-        current.map((block) =>
+      setScheduleBlocks((current) => {
+        const updated = current.map((block) =>
           block.id === id ? updatedBlock : block
-        )
-      );
+        );
+
+        saveScheduleCache(userId, updated);
+        return updated;
+      });
 
       return updatedBlock;
     } catch (error) {
-      setScheduleError(error.message || "Unable to update this event.");
+      setScheduleError(
+        error.message || "Unable to update this event."
+      );
       return null;
     }
   }
@@ -108,13 +188,20 @@ export function ScheduleProvider({ children }) {
     try {
       await deleteSchedule(id);
 
-      setScheduleBlocks((current) =>
-        current.filter((block) => block.id !== id)
-      );
+      setScheduleBlocks((current) => {
+        const updated = current.filter(
+          (block) => block.id !== id
+        );
+
+        saveScheduleCache(userId, updated);
+        return updated;
+      });
 
       return true;
     } catch (error) {
-      setScheduleError(error.message || "Unable to delete this event.");
+      setScheduleError(
+        error.message || "Unable to delete this event."
+      );
       return false;
     }
   }
@@ -125,10 +212,15 @@ export function ScheduleProvider({ children }) {
 
     try {
       await deleteAllSchedules();
+
       setScheduleBlocks([]);
+      saveScheduleCache(userId, []);
+
       return true;
     } catch (error) {
-      setScheduleError(error.message || "Unable to clear your schedule.");
+      setScheduleError(
+        error.message || "Unable to clear your schedule."
+      );
       return false;
     }
   }

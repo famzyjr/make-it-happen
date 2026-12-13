@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   CalendarDays,
@@ -12,6 +12,58 @@ import {
 
 import { generateScheduleProposal } from "../../services/aiService";
 import { useSchedule } from "../../context/ScheduleContext";
+import { useAuth } from "../../context/AuthContext";
+
+const WELCOME_MESSAGE = {
+  id: "welcome",
+  role: "assistant",
+  content:
+    "Hi! Tell me what you want to accomplish, and I'll create a schedule proposal using your tasks and existing calendar commitments.",
+};
+
+function getStorageKey(userId) {
+  return `make-it-happen-ai-chat-${userId}`;
+}
+
+function loadConversation(userId) {
+  if (!userId) {
+    return {
+      messages: [WELCOME_MESSAGE],
+      proposal: null,
+      isApproved: false,
+    };
+  }
+
+  try {
+    const saved = localStorage.getItem(getStorageKey(userId));
+
+    if (!saved) {
+      return {
+        messages: [WELCOME_MESSAGE],
+        proposal: null,
+        isApproved: false,
+      };
+    }
+
+    const parsed = JSON.parse(saved);
+
+    return {
+      messages: Array.isArray(parsed.messages) && parsed.messages.length
+        ? parsed.messages
+        : [WELCOME_MESSAGE],
+      proposal: parsed.proposal || null,
+      isApproved: Boolean(parsed.isApproved),
+    };
+  } catch (error) {
+    console.error("Unable to restore AI conversation:", error);
+
+    return {
+      messages: [WELCOME_MESSAGE],
+      proposal: null,
+      isApproved: false,
+    };
+  }
+}
 
 function createMessage(role, content) {
   return {
@@ -22,7 +74,6 @@ function createMessage(role, content) {
 }
 
 function formatDate(dateString) {
-  // Parse the date as a local calendar date, not UTC.
   const [year, month, day] = dateString.split("-").map(Number);
 
   return new Date(year, month - 1, day).toLocaleDateString(
@@ -68,24 +119,51 @@ function getErrorMessage(error) {
 }
 
 export default function AIOrganiser() {
+  const { user } = useAuth();
   const { addScheduleBlocks } = useSchedule();
 
+  const userId = user?.id;
+
+  // Restore this user's conversation when the component mounts.
+  const [initialConversation] = useState(() =>
+    loadConversation(userId)
+  );
+
   const [assistantMessage, setAssistantMessage] = useState("");
+  const [messages, setMessages] = useState(
+    initialConversation.messages
+  );
+  const [proposal, setProposal] = useState(
+    initialConversation.proposal
+  );
+  const [isApproved, setIsApproved] = useState(
+    initialConversation.isApproved
+  );
 
-  const [messages, setMessages] = useState([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "Hi! Tell me what you want to accomplish, and I'll create a schedule proposal using your tasks and existing calendar commitments.",
-    },
-  ]);
-
-  const [proposal, setProposal] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
-  const [isApproved, setIsApproved] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+
+  // Automatically persist conversation changes.
+  useEffect(() => {
+    if (!userId) return;
+
+    try {
+      localStorage.setItem(
+        getStorageKey(userId),
+        JSON.stringify({
+          messages,
+          proposal,
+          isApproved,
+        })
+      );
+    } catch (error) {
+      console.error("Unable to save AI conversation:", error);
+      setErrorMessage(
+        "Your conversation could not be saved locally. Check your browser storage."
+      );
+    }
+  }, [userId, messages, proposal, isApproved]);
 
   function addMessage(role, content) {
     setMessages((current) => [
@@ -152,7 +230,6 @@ export default function AIOrganiser() {
     try {
       const savedBlocks = await addScheduleBlocks(proposal.items);
 
-      // ScheduleContext returns null if the backend request fails.
       if (!savedBlocks) {
         setErrorMessage(
           "Unable to save your proposed schedule. Please check your connection and try again."
@@ -167,9 +244,7 @@ export default function AIOrganiser() {
         `Your schedule has been saved successfully! ${savedBlocks.length} event${savedBlocks.length === 1 ? " is" : "s are"} now in your calendar.`
       );
     } catch (error) {
-      setErrorMessage(
-        getErrorMessage(error)
-      );
+      setErrorMessage(getErrorMessage(error));
     } finally {
       setIsApproving(false);
     }
@@ -230,7 +305,6 @@ export default function AIOrganiser() {
               {message.role === "assistant" && (
                 <div className="mb-2 flex items-center gap-2 text-emerald-700">
                   <Sparkles size={14} aria-hidden="true" />
-
                   <span className="text-xs font-semibold">
                     AI Organiser
                   </span>
@@ -254,7 +328,6 @@ export default function AIOrganiser() {
               className="animate-spin text-emerald-700"
               aria-hidden="true"
             />
-
             Gemini is organising your schedule...
           </div>
         )}
@@ -271,7 +344,6 @@ export default function AIOrganiser() {
               className="animate-spin text-emerald-700"
               aria-hidden="true"
             />
-
             Saving your proposed events...
           </div>
         )}
@@ -287,12 +359,11 @@ export default function AIOrganiser() {
               className="mt-0.5 shrink-0"
               aria-hidden="true"
             />
-
             <p>{errorMessage}</p>
           </div>
         )}
 
-        {/* PROPOSAL */}
+        {/* RESTORED OR NEW PROPOSAL */}
         {proposal && proposal.items?.length > 0 && (
           <section
             className="space-y-3"
@@ -315,10 +386,7 @@ export default function AIOrganiser() {
               >
                 <div className="flex items-start gap-3">
                   <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                    <CalendarDays
-                      size={17}
-                      aria-hidden="true"
-                    />
+                    <CalendarDays size={17} aria-hidden="true" />
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -331,11 +399,7 @@ export default function AIOrganiser() {
                     </p>
 
                     <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
-                      <Clock3
-                        size={13}
-                        aria-hidden="true"
-                      />
-
+                      <Clock3 size={13} aria-hidden="true" />
                       {formatTime(item.start_time)} –{" "}
                       {formatTime(item.end_time)}
                     </p>
@@ -348,7 +412,6 @@ export default function AIOrganiser() {
               </article>
             ))}
 
-            {/* WARNINGS */}
             {proposal.warnings?.length > 0 && (
               <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
                 <p className="text-xs font-semibold text-amber-900">
@@ -372,7 +435,6 @@ export default function AIOrganiser() {
                 : "Review the proposed events before adding them to your calendar."}
             </p>
 
-            {/* APPROVE SCHEDULE */}
             <button
               type="button"
               onClick={handleApprove}
@@ -386,25 +448,16 @@ export default function AIOrganiser() {
                     className="animate-spin"
                     aria-hidden="true"
                   />
-
                   Saving schedule...
                 </>
               ) : isApproved ? (
                 <>
-                  <CheckCircle2
-                    size={17}
-                    aria-hidden="true"
-                  />
-
+                  <CheckCircle2 size={17} aria-hidden="true" />
                   Schedule saved
                 </>
               ) : (
                 <>
-                  <CalendarDays
-                    size={17}
-                    aria-hidden="true"
-                  />
-
+                  <CalendarDays size={17} aria-hidden="true" />
                   Approve schedule
                 </>
               )}
