@@ -523,7 +523,7 @@ actual request serialization. They do not establish remote model/schema support.
 ```bash
 cd server_api
 python -m pip install -r requirements-dev.txt
-python -m pytest -q
+python scripts/verify_postgres.py pytest -- -q
 python -m pip check
 git diff --check
 ```
@@ -795,34 +795,87 @@ before the dynamic task-ID route.
 
 ### Backend tests
 
+Use a non-root macOS or Linux account with PostgreSQL server tools on `PATH`.
+`pg_config` must point to an installation with PostgreSQL 14 or newer server
+binaries. Startup and recovery also need a working `/bin/ps` that exposes the
+server's start time and command line to the running user. On Windows use WSL.
+A PostgreSQL service and application database credentials are not required.
+
 ```bash
 cd server_api
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pytest -q verification_tests
+python scripts/verify_postgres.py pytest -- -q
+python scripts/verify_postgres.py pytest -- -q tests/test_subtasks.py
 ```
 
-`requirements-dev.txt` includes the existing runtime pins plus Pytest and HTTPX.
-`tests/conftest.py` supplies deterministic `test_settings`, a fresh `test_app`,
-`database_url` (from `TEST_DATABASE_URL`), `initialized_database`, `db`, and
-`user_id` fixtures. Tests run against a disposable PostgreSQL database whose
-`public` schema is dropped and recreated for each test. Set `TEST_DATABASE_URL`
-(for example `postgresql://postgres:postgres@localhost:5432/make_it_happen_test`)
-before running the suite; it defaults to that local URL. `test_settings`
-overrides all current settings with explicit test values and restores them after
-each test. `test_app` executes the
-production application module after those settings are applied, so routes use
-`/api` regardless of local environment settings, without replacing the cached
-production app. HTTP tests should request `test_app` instead of importing
-`app.main.app` at collection time;
-`db` provides a transaction. For HTTP tests seed through a completed
-`db_session()` before making requests so other connections see committed data.
-The upgrade test uses a frozen auth-only schema and synthetic credentials.
+The runner initializes a separate PostgreSQL cluster with a private Unix socket
+and TCP disabled. Each pytest case receives a fresh database with its own
+`public` schema. The cluster reuses one restricted workload login across its
+sequential case databases. The named provisioner is the trusted administrator
+and owns the databases, schemas and ownership marker. Workload access is
+limited to its current database, with read-only access to the marker. Target
+validation checks effective database and schema privileges and role membership,
+including membership that allows a role switch. It refuses unexpected access
+before application or subprocess startup.
 
-Coordinate `app/database.py`, these fixtures, `pytest.ini`, and the development
-requirements with BE-01 (#3) before merge. Configuration, authentication,
-startup code and runtime requirements have not been changed by BE-02.
+The CLI ignores application database settings and dotenv. Unset the retired
+`TEST_DATABASE_URL` and `SMOKE_DATABASE_URL` variables and any ambient variables
+whose name begins with `PG` before using verification, including when invoking
+the safety suite or Python entry point directly. The connection guard checks
+again for administrative, workload and validation connections, including SQL
+cleanup. Child processes receive a controlled environment. The `runs` and
+`recover` commands operate on local ownership and process records without
+opening PostgreSQL connections.
+
+Target representations and verification connection errors omit connection URIs,
+passfile paths and driver connection details. Never paste credential files or
+raw connection strings into an audit report.
+
+Use `test_app` for HTTP tests rather than importing `app.main.app` at collection
+time. `db` yields a real transaction. Seed through a completed `db_session()`
+when data must be visible to an HTTP request on another connection. Startup and
+schema tests can start with an empty database or seed a frozen schema themselves.
+The safety regressions live in `verification_tests/`, outside the backend
+autouse fixture tree.
+
+Use a separate runner invocation for each independent run. Linux CI can use
+the same commands with the server tools installed on an unprivileged runner,
+without an application database service or application credentials.
+
+#### Interrupted runs
+
+Ordinary failure, Ctrl-C and SIGTERM unwind the workload and retire the private
+cluster when its ownership is established. During bounded initialization steps,
+the runner defers Ctrl-C and SIGTERM until it has recorded the directory or child
+process transition. The run record identifies the directory, and the process
+record binds the recorded PID to its observed start time and command line.
+
+For an interrupted or timed-out run, list the local runs and recover the exact
+inactive run ID:
+
+```bash
+python scripts/verify_postgres.py runs
+python scripts/verify_postgres.py recover RUN_ID
+```
+
+Recovery refuses active runs and requires matching ownership and process evidence
+before stopping a server. A forced kill can land before the ownership record is
+published, during `initdb`, or after the server starts and before its process
+identity is recorded. Those runs may appear as `unverified`. Automated recovery
+leaves them in place. It also refuses mismatching, incomplete, or inaccessible
+records, including when process inspection is unavailable.
+
+For manual inspection, identify the exact run directory by its reported run ID.
+Check the directory's owner, mode and identity, then inspect its lease status
+and the non-secret lifecycle records. If a server might exist, compare any
+`postmaster.pid` with `/bin/ps` output for that exact PID, including the process
+start time and its exact PostgreSQL data directory. Ask the run owner or local
+administrator to establish provenance when records are missing or inconsistent.
+Leave the process and directory in place until ownership and shutdown can be
+confirmed. A database name, port, or PID by itself is insufficient evidence.
 
 ## AI task breakdown (issue #9)
 
@@ -934,26 +987,30 @@ the backend also returns an empty response without provider use. Estimates are
 editable and may remain blank (`null`). Never present generated content as saved
 until a separate persistence request succeeds.
 
-### Controlled live smoke test
+### Isolated breakdown smoke test
 
-After separate explicit authorization, from `server_api/` with dependencies
-installed and the configured development Gemini model/credentials available, run:
+From `server_api/`, with the same prerequisites as the backend tests:
 
 ```bash
-python scripts/smoke_breakdown.py --run-live
+python scripts/verify_postgres.py smoke-breakdown --fake
 ```
 
-The runner exercises the authenticated FastAPI endpoint with a disposable
-PostgreSQL database and synthetic records. It first checks that a task at full capacity
-returns an empty response with zero generation attempts. The four generation
-scenarios cover the assignment, existing showcase, one remaining slot, and simple
-charger task. It reports validated responses, latency, provider token usage when
-available, generation-attempt counts, and any upstream HTTP status. A failed case
-stops the sequence. The runner compares database snapshots to verify that the
-synthetic user, session, task, and subtasks are intact, including their timestamps
-and completion states. Review the returned steps manually against issue #9 to
-assess wording, usefulness, and order. The command requires `--run-live` to load
-settings and make requests.
+The smoke command creates its own private PostgreSQL cluster and seeds a unique
+synthetic user, session, task and two subtasks. It checks that a full task
+returns no suggestions and makes zero provider calls, then runs four synthetic
+scenarios through the authenticated route. It compares snapshots of users,
+sessions, tasks, subtasks and schedules, and releases the run's database on exit.
+Fake mode makes no provider requests.
+
+For a separately authorized live run, set `GEMINI_API_KEY` in the process
+environment and use `python scripts/verify_postgres.py smoke-breakdown --run-live`.
+`AI_MODEL` can optionally override the model. Both modes use the same database
+validation and cleanup. Parallel CLI runs use separate processes and clusters.
+The Python `run_smoke()` entry point allows one run per process and rejects an
+overlapping call before it validates a target or changes application state.
+Its caller owns any target it provisions separately. Live mode makes up to four synthetic generation attempts
+and reports validated responses, latency, and usage or upstream status where
+available. Review live steps manually for relevance, scope and ordering.
 
 ## Owner-scoped task CRUD (issue #5)
 
