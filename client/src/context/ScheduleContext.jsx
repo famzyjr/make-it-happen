@@ -1,100 +1,150 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
 } from "react";
 
-// 1. Create the context
+import {
+  getSchedules,
+  createSchedule,
+  approveScheduleProposal,
+  updateSchedule,
+  deleteSchedule,
+  deleteAllSchedules,
+} from "../services/scheduleService";
+
 const ScheduleContext = createContext(null);
 
-const STORAGE_KEY = "make-it-happen-schedule";
-
-function createId() {
-  return crypto.randomUUID();
-}
-
-// 2. Create the provider
 export function ScheduleProvider({ children }) {
-  const [scheduleBlocks, setScheduleBlocks] = useState(() => {
-    try {
-      const savedSchedule = localStorage.getItem(STORAGE_KEY);
+  const [scheduleBlocks, setScheduleBlocks] = useState([]);
+  const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
+  const [scheduleError, setScheduleError] = useState("");
 
-      return savedSchedule ? JSON.parse(savedSchedule) : [];
-    } catch {
-      return [];
-    }
-  });
+  const refreshSchedules = useCallback(async () => {
+    setIsLoadingSchedules(true);
+    setScheduleError("");
 
-  // Save schedule changes to localStorage
-  useEffect(() => {
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(scheduleBlocks)
-      );
+      const schedules = await getSchedules();
+      setScheduleBlocks(schedules);
+      return schedules;
     } catch (error) {
-      console.error("Unable to save schedule:", error);
+      setScheduleError(error.message || "Unable to load your schedule.");
+      return null;
+    } finally {
+      setIsLoadingSchedules(false);
     }
-  }, [scheduleBlocks]);
+  }, []);
 
-  // Add one schedule block
-  function addScheduleBlock(block) {
-    const newBlock = {
-      ...block,
-      id: createId(),
-      createdAt: new Date().toISOString(),
-    };
+  useEffect(() => {
+    refreshSchedules();
+  }, [refreshSchedules]);
 
-    setScheduleBlocks((current) => [newBlock, ...current]);
+  // Create one manually scheduled activity.
+  async function addScheduleBlock(block) {
+    setScheduleError("");
 
-    return newBlock;
+    try {
+      const newBlock = await createSchedule(block);
+
+      setScheduleBlocks((current) => [
+        newBlock,
+        ...current,
+      ]);
+
+      return newBlock;
+    } catch (error) {
+      setScheduleError(error.message || "Unable to save this event.");
+      return null;
+    }
   }
 
-  // Add multiple schedule blocks
-  function addScheduleBlocks(blocks) {
-    const newBlocks = blocks.map((block) => ({
-      ...block,
-      id: createId(),
-      createdAt: new Date().toISOString(),
-    }));
+  // Save an entire AI-generated proposal.
+  async function addScheduleBlocks(blocks) {
+    setScheduleError("");
 
-    setScheduleBlocks((current) => [
-      ...newBlocks,
-      ...current,
-    ]);
+    try {
+      const newBlocks = await approveScheduleProposal(blocks);
 
-    return newBlocks;
+      setScheduleBlocks((current) => [
+        ...newBlocks,
+        ...current,
+      ]);
+
+      return newBlocks;
+    } catch (error) {
+      setScheduleError(error.message || "Unable to approve this schedule.");
+      return null;
+    }
   }
 
-  // Update an existing schedule block
-  function updateScheduleBlock(id, updates) {
-    setScheduleBlocks((current) =>
-      current.map((block) =>
-        block.id === id
-          ? { ...block, ...updates }
-          : block
-      )
-    );
+  // Update an existing calendar event.
+  async function updateScheduleBlock(id, updates) {
+    setScheduleError("");
+
+    try {
+      const updatedBlock = await updateSchedule(id, updates);
+
+      setScheduleBlocks((current) =>
+        current.map((block) =>
+          block.id === id ? updatedBlock : block
+        )
+      );
+
+      return updatedBlock;
+    } catch (error) {
+      setScheduleError(error.message || "Unable to update this event.");
+      return null;
+    }
   }
 
-  // Delete a schedule block
-  function deleteScheduleBlock(id) {
-    setScheduleBlocks((current) =>
-      current.filter((block) => block.id !== id)
-    );
+  // Delete one calendar event.
+  async function deleteScheduleBlock(id) {
+    setScheduleError("");
+
+    try {
+      await deleteSchedule(id);
+
+      setScheduleBlocks((current) =>
+        current.filter((block) => block.id !== id)
+      );
+
+      return true;
+    } catch (error) {
+      setScheduleError(error.message || "Unable to delete this event.");
+      return false;
+    }
   }
 
-  // Clear the schedule
-  function clearSchedule() {
-    setScheduleBlocks([]);
+  // Delete all calendar events for the signed-in user.
+  async function clearSchedule() {
+    setScheduleError("");
+
+    try {
+      await deleteAllSchedules();
+      setScheduleBlocks([]);
+      return true;
+    } catch (error) {
+      setScheduleError(error.message || "Unable to clear your schedule.");
+      return false;
+    }
+  }
+
+  function clearScheduleError() {
+    setScheduleError("");
   }
 
   return (
     <ScheduleContext.Provider
       value={{
         scheduleBlocks,
+        isLoadingSchedules,
+        scheduleError,
+        refreshSchedules,
+        clearScheduleError,
         addScheduleBlock,
         addScheduleBlocks,
         updateScheduleBlock,
@@ -107,7 +157,6 @@ export function ScheduleProvider({ children }) {
   );
 }
 
-// 3. Custom hook
 export function useSchedule() {
   const context = useContext(ScheduleContext);
 

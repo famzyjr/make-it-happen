@@ -19,6 +19,7 @@ import {
   Clock3,
   CalendarDays,
   X,
+  LoaderCircle,
 } from "lucide-react";
 
 import { useTasks } from "../../context/TaskContext";
@@ -79,8 +80,9 @@ export default function TasksPanel() {
   const [expandedTaskId, setExpandedTaskId] = useState(null);
   const [areAllExpanded, setAreAllExpanded] = useState(false);
 
-  // Task scheduling state.
   const [schedulingTask, setSchedulingTask] = useState(null);
+  const [isSavingSchedule, setIsSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState("");
 
   const [scheduleForm, setScheduleForm] = useState({
     date: "",
@@ -88,7 +90,6 @@ export default function TasksPanel() {
     duration: 60,
   });
 
-  // One active task timer at a time.
   const [timer, setTimer] = useState({
     taskId: null,
     startedAt: null,
@@ -97,7 +98,6 @@ export default function TasksPanel() {
 
   const [currentTime, setCurrentTime] = useState(() => Date.now());
 
-  // Update the timer every second while a task is running.
   useEffect(() => {
     if (!timer.startedAt) return;
 
@@ -108,7 +108,6 @@ export default function TasksPanel() {
     return () => window.clearInterval(interval);
   }, [timer.startedAt]);
 
-  // Filter tasks using the search input.
   const visibleTasks = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -132,37 +131,39 @@ export default function TasksPanel() {
     (task) => task.status === "Completed"
   );
 
-  // Check whether a task already has a calendar entry.
   function getTaskSchedule(taskId) {
     return scheduleBlocks.find(
       (block) => block.taskId === taskId
     );
   }
 
-  // Open the create task modal.
   function openCreateModal() {
     setEditingTask(null);
     setIsModalOpen(true);
   }
 
-  // Open the edit task modal.
   function openEditModal(task) {
     setEditingTask(task);
     setIsModalOpen(true);
   }
 
-  // Create or update a task.
-  function handleSubmit(values) {
+  async function handleSubmit(values) {
     if (editingTask) {
       updateTask(editingTask.id, values);
 
-      // Keep the calendar title in sync if the task is renamed.
       const existingBlock = getTaskSchedule(editingTask.id);
 
-      if (existingBlock) {
-        updateScheduleBlock(existingBlock.id, {
-          title: values.title,
-        });
+      if (existingBlock && existingBlock.title !== values.title) {
+        const result = await updateScheduleBlock(
+          existingBlock.id,
+          { title: values.title }
+        );
+
+        if (!result) {
+          window.alert(
+            "The task was updated, but its calendar event could not be updated. Please try again."
+          );
+        }
       }
     } else {
       addTask(values);
@@ -177,35 +178,45 @@ export default function TasksPanel() {
     setEditingTask(null);
   }
 
-  // Delete a task and its linked calendar entry.
-  function handleDelete(id) {
-    if (window.confirm("Are you sure you want to delete this task?")) {
-      deleteTask(id);
+  async function handleDelete(id) {
+    if (!window.confirm("Are you sure you want to delete this task?")) {
+      return;
+    }
 
-      scheduleBlocks
-        .filter((block) => block.taskId === id)
-        .forEach((block) => {
-          deleteScheduleBlock(block.id);
-        });
+    const linkedSchedules = scheduleBlocks.filter(
+      (block) => block.taskId === id
+    );
 
-      if (timer.taskId === id) {
-        setTimer({
-          taskId: null,
-          startedAt: null,
-          elapsedSeconds: 0,
-        });
+    // Delete linked calendar events before removing the task.
+    for (const block of linkedSchedules) {
+      const deleted = await deleteScheduleBlock(block.id);
+
+      if (!deleted) {
+        window.alert(
+          "The task could not be fully deleted because its calendar event could not be removed. Please try again."
+        );
+        return;
       }
+    }
 
-      if (expandedTaskId === id) {
-        setExpandedTaskId(null);
-      }
+    deleteTask(id);
+
+    if (timer.taskId === id) {
+      setTimer({
+        taskId: null,
+        startedAt: null,
+        elapsedSeconds: 0,
+      });
+    }
+
+    if (expandedTaskId === id) {
+      setExpandedTaskId(null);
     }
   }
 
   function handleToggleTask(task) {
     toggleTask(task.id);
 
-    // Stop the timer when the task is completed.
     if (task.status !== "Completed" && timer.taskId === task.id) {
       setTimer({
         taskId: null,
@@ -215,7 +226,6 @@ export default function TasksPanel() {
     }
   }
 
-  // Start, pause, or resume a task timer.
   function handleStartTask(task) {
     if (timer.taskId === task.id) {
       const elapsed =
@@ -270,26 +280,31 @@ export default function TasksPanel() {
     setAreAllExpanded(false);
   }
 
-  // Open the scheduling modal.
   function openScheduleModal(task) {
     const existingBlock = getTaskSchedule(task.id);
 
     setSchedulingTask(task);
+    setScheduleError("");
 
     setScheduleForm({
       date: existingBlock?.date || getTodayDate(),
       startTime: existingBlock?.startTime || "09:00",
       duration: existingBlock
-        ? calculateDuration(existingBlock.startTime, existingBlock.endTime)
+        ? calculateDuration(
+            existingBlock.startTime,
+            existingBlock.endTime
+          )
         : Number(task.estimatedMinutes) || 60,
     });
   }
 
   function closeScheduleModal() {
+    if (isSavingSchedule) return;
+
     setSchedulingTask(null);
+    setScheduleError("");
   }
 
-  // Calculate duration between two HH:mm values.
   function calculateDuration(startTime, endTime) {
     if (!startTime || !endTime) return 60;
 
@@ -307,11 +322,10 @@ export default function TasksPanel() {
     return Math.max(1, end - start);
   }
 
-  // Save a task to the calendar.
-  function handleScheduleSubmit(event) {
+  async function handleScheduleSubmit(event) {
     event.preventDefault();
 
-    if (!schedulingTask) return;
+    if (!schedulingTask || isSavingSchedule) return;
 
     const duration = Number(scheduleForm.duration);
 
@@ -321,7 +335,9 @@ export default function TasksPanel() {
       !Number.isFinite(duration) ||
       duration < 1
     ) {
-      window.alert("Please provide a valid date, start time, and duration.");
+      setScheduleError(
+        "Please provide a valid date, start time, and duration."
+      );
       return;
     }
 
@@ -332,9 +348,8 @@ export default function TasksPanel() {
     const startMinutes = hours * 60 + minutes;
     const endMinutes = startMinutes + duration;
 
-    // Do not allow a task to extend into the next day.
     if (endMinutes > 1440) {
-      window.alert(
+      setScheduleError(
         "This task would end after midnight. Please choose an earlier start time or shorter duration."
       );
       return;
@@ -355,16 +370,36 @@ export default function TasksPanel() {
       date: scheduleForm.date,
       startTime: scheduleForm.startTime,
       endTime,
+      category: schedulingTask.category || "Personal",
       type: "task",
     };
 
-    if (existingBlock) {
-      updateScheduleBlock(existingBlock.id, scheduleData);
-    } else {
-      addScheduleBlock(scheduleData);
-    }
+    setIsSavingSchedule(true);
+    setScheduleError("");
 
-    closeScheduleModal();
+    try {
+      const result = existingBlock
+        ? await updateScheduleBlock(
+            existingBlock.id,
+            scheduleData
+          )
+        : await addScheduleBlock(scheduleData);
+
+      if (!result) {
+        setScheduleError(
+          "Unable to save this schedule. Check for conflicts and try again."
+        );
+        return;
+      }
+
+      setSchedulingTask(null);
+    } catch (error) {
+      setScheduleError(
+        error.message || "Unable to save this schedule. Please try again."
+      );
+    } finally {
+      setIsSavingSchedule(false);
+    }
   }
 
   const allExpanded =
@@ -374,7 +409,6 @@ export default function TasksPanel() {
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-slate-50">
-
       {/* HEADER */}
       <header className="flex h-[58px] shrink-0 items-center justify-between border-b border-slate-200 px-4">
         <Puzzle
@@ -426,13 +460,11 @@ export default function TasksPanel() {
 
       {/* TASK CONTENT */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-
         {/* FREE TIME SECTION */}
         <section
           aria-labelledby="free-time-heading"
           className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
         >
-          {/* SECTION HEADER */}
           <button
             type="button"
             onClick={() => setIsFreeTimeOpen((current) => !current)}
@@ -472,10 +504,8 @@ export default function TasksPanel() {
             )}
           </button>
 
-          {/* ACTIVE TASKS */}
           {isFreeTimeOpen && (
             <div id="free-time-tasks" className="border-t border-slate-100">
-
               {activeTasks.length > 0 ? (
                 activeTasks.map((task) => {
                   const expanded =
@@ -499,18 +529,13 @@ export default function TasksPanel() {
                       key={task.id}
                       className="border-b border-slate-100 last:border-b-0"
                     >
-                      {/* TASK SUMMARY */}
                       <div className="p-3">
-
                         <div className="flex items-start gap-2">
-
-                          {/* CATEGORY INDICATOR */}
                           <span
                             className={`mt-1.5 size-2.5 shrink-0 rounded-sm ${categoryColor}`}
                             aria-hidden="true"
                           />
 
-                          {/* TASK TITLE */}
                           <div className="min-w-0 flex-1">
                             <h4 className="truncate text-xs font-medium text-slate-800">
                               {task.title}
@@ -533,7 +558,6 @@ export default function TasksPanel() {
                             </div>
                           </div>
 
-                          {/* PROGRESS INDICATOR */}
                           <div
                             className="flex shrink-0 items-center gap-1 text-indigo-500"
                             title={
@@ -550,7 +574,6 @@ export default function TasksPanel() {
                           </div>
                         </div>
 
-                        {/* DESCRIPTION */}
                         <div className="ml-5 mt-1.5">
                           <p
                             className={`text-[11px] leading-5 text-slate-500 ${
@@ -570,10 +593,8 @@ export default function TasksPanel() {
                           </button>
                         </div>
 
-                        {/* EXPANDED DETAILS */}
                         {expanded && (
                           <div className="ml-5 mt-3 space-y-3">
-
                             {task.estimatedMinutes && (
                               <p className="text-[11px] text-slate-500">
                                 Estimated time: {task.estimatedMinutes} minutes
@@ -621,38 +642,28 @@ export default function TasksPanel() {
                           </div>
                         )}
 
-                        {/* TASK ACTIONS */}
                         <div className="ml-5 mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-
                           <button
                             type="button"
                             onClick={() => handleToggleTask(task)}
                             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 hover:text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-600"
                           >
-                            <CheckCircle2
-                              size={15}
-                              aria-hidden="true"
-                            />
+                            <CheckCircle2 size={15} aria-hidden="true" />
                             Mark Done
                           </button>
 
-                          {/* SCHEDULE TASK */}
                           <button
                             type="button"
                             onClick={() => openScheduleModal(task)}
                             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 hover:text-indigo-800 focus-visible:outline-2 focus-visible:outline-indigo-600"
                           >
-                            <CalendarDays
-                              size={15}
-                              aria-hidden="true"
-                            />
+                            <CalendarDays size={15} aria-hidden="true" />
 
                             {existingSchedule
                               ? "Reschedule"
                               : "Schedule"}
                           </button>
 
-                          {/* TASK TIMER */}
                           <button
                             type="button"
                             onClick={() => handleStartTask(task)}
@@ -664,15 +675,9 @@ export default function TasksPanel() {
                             }`}
                           >
                             {isRunning ? (
-                              <PauseCircle
-                                size={15}
-                                aria-hidden="true"
-                              />
+                              <PauseCircle size={15} aria-hidden="true" />
                             ) : (
-                              <PlayCircle
-                                size={15}
-                                aria-hidden="true"
-                              />
+                              <PlayCircle size={15} aria-hidden="true" />
                             )}
 
                             {isRunning
@@ -706,7 +711,6 @@ export default function TasksPanel() {
             </div>
           )}
 
-          {/* FOOTER ACTIONS */}
           <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2">
             <button
               type="button"
@@ -740,7 +744,6 @@ export default function TasksPanel() {
 
         {/* COMPLETED TASKS */}
         <section className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
-
           <button
             type="button"
             onClick={() => setIsCompletedOpen((current) => !current)}
@@ -879,8 +882,9 @@ export default function TasksPanel() {
               <button
                 type="button"
                 onClick={closeScheduleModal}
+                disabled={isSavingSchedule}
                 aria-label="Close scheduling window"
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-50"
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -889,6 +893,15 @@ export default function TasksPanel() {
             <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm font-semibold text-slate-800">
               {schedulingTask.title}
             </p>
+
+            {scheduleError && (
+              <p
+                className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700"
+                role="alert"
+              >
+                {scheduleError}
+              </p>
+            )}
 
             <form
               onSubmit={handleScheduleSubmit}
@@ -907,13 +920,14 @@ export default function TasksPanel() {
                   type="date"
                   required
                   value={scheduleForm.date}
+                  disabled={isSavingSchedule}
                   onChange={(event) =>
                     setScheduleForm((current) => ({
                       ...current,
                       date: event.target.value,
                     }))
                   }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
                 />
               </div>
 
@@ -930,13 +944,14 @@ export default function TasksPanel() {
                   type="time"
                   required
                   value={scheduleForm.startTime}
+                  disabled={isSavingSchedule}
                   onChange={(event) =>
                     setScheduleForm((current) => ({
                       ...current,
                       startTime: event.target.value,
                     }))
                   }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
                 />
               </div>
 
@@ -955,13 +970,14 @@ export default function TasksPanel() {
                   max="1440"
                   required
                   value={scheduleForm.duration}
+                  disabled={isSavingSchedule}
                   onChange={(event) =>
                     setScheduleForm((current) => ({
                       ...current,
                       duration: event.target.value,
                     }))
                   }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
                 />
               </div>
 
@@ -969,16 +985,29 @@ export default function TasksPanel() {
                 <button
                   type="button"
                   onClick={closeScheduleModal}
-                  className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                  disabled={isSavingSchedule}
+                  className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-50"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  className="flex-1 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  disabled={isSavingSchedule}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Save schedule
+                  {isSavingSchedule ? (
+                    <>
+                      <LoaderCircle
+                        size={16}
+                        className="animate-spin"
+                        aria-hidden="true"
+                      />
+                      Saving...
+                    </>
+                  ) : (
+                    "Save schedule"
+                  )}
                 </button>
               </div>
             </form>

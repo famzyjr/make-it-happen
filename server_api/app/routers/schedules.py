@@ -12,6 +12,7 @@ from ..dependencies import get_current_user
 from ..schemas import UserPublic
 from ..schedule_schemas import (
     Schedule,
+    ScheduleBatchCreate,
     ScheduleCreate,
     ScheduleList,
     SchedulePatch,
@@ -27,6 +28,8 @@ CurrentUser = Annotated[UserPublic, Depends(get_current_user)]
 
 
 def require_schedule(schedule: Schedule | None) -> Schedule:
+    """Return a schedule or raise a not-found response."""
+
     if schedule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -34,6 +37,16 @@ def require_schedule(schedule: Schedule | None) -> Schedule:
         )
 
     return schedule
+
+
+def schedules_overlap(first, second) -> bool:
+    """Check whether two sessions overlap on the same date."""
+
+    return (
+        first.date == second.date
+        and first.start_time < second.end_time
+        and first.end_time > second.start_time
+    )
 
 
 @router.get(
@@ -48,6 +61,75 @@ def list_schedules(current_user: CurrentUser) -> ScheduleList:
         return ScheduleList(
             items=schedule_store.list_schedules(db, current_user.id)
         )
+
+
+@router.post(
+    "/batch",
+    response_model=ScheduleList,
+    status_code=status.HTTP_201_CREATED,
+    summary="Approve and save AI-generated schedule sessions",
+)
+def approve_schedule_batch(
+    payload: ScheduleBatchCreate,
+    current_user: CurrentUser,
+) -> ScheduleList:
+    """Validate and save an approved batch of AI schedule sessions."""
+
+    with db_session() as db:
+        # Retrieve only this user's existing calendar sessions.
+        existing_schedules = schedule_store.list_schedules(
+            db,
+            current_user.id,
+        )
+
+        # Check proposed sessions against the existing calendar.
+        for item in payload.items:
+            if any(
+                schedules_overlap(item, existing)
+                for existing in existing_schedules
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"'{item.title}' overlaps with an existing "
+                        "calendar session."
+                    ),
+                )
+
+        # Check for conflicts within the proposed batch.
+        for index, item in enumerate(payload.items):
+            for other in payload.items[index + 1:]:
+                if schedules_overlap(item, other):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"'{item.title}' overlaps with "
+                            f"'{other.title}' in the proposal."
+                        ),
+                    )
+
+        # Save the approved sessions.
+        # The backend controls the source value.
+        saved_schedules = []
+
+        for item in payload.items:
+            schedule_payload = ScheduleCreate(
+                **item.model_dump(
+                    mode="json",
+                    exclude={"source"},
+                ),
+                source="AI",
+            )
+
+            saved = schedule_store.create_schedule(
+                db,
+                current_user.id,
+                schedule_payload,
+            )
+
+            saved_schedules.append(saved)
+
+        return ScheduleList(items=saved_schedules)
 
 
 @router.get(

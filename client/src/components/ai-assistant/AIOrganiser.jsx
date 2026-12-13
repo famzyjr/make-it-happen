@@ -1,83 +1,15 @@
 
 import { useState } from "react";
-import { Clock3, Send, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  CalendarDays,
+  Clock3,
+  LoaderCircle,
+  Send,
+  Sparkles,
+} from "lucide-react";
 
-import { useSchedule } from "../../context/ScheduleContext";
-
-function getDateKey(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function getDateFromText(text) {
-  const date = new Date();
-
-  if (/\btomorrow\b/i.test(text)) {
-    date.setDate(date.getDate() + 1);
-    return getDateKey(date);
-  }
-
-  if (/\btoday\b/i.test(text)) {
-    return getDateKey(date);
-  }
-
-  return null;
-}
-
-function getTimeFromText(text) {
-  const twelveHourMatch = text.match(
-    /\b(?:at\s*)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b/i
-  );
-
-  if (twelveHourMatch) {
-    let hours = Number(twelveHourMatch[1]);
-    const minutes = Number(twelveHourMatch[2] || 0);
-    const period = twelveHourMatch[3].toLowerCase();
-
-    if (hours < 1 || hours > 12) return null;
-
-    if (period === "pm" && hours !== 12) hours += 12;
-    if (period === "am" && hours === 12) hours = 0;
-
-    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-  }
-
-  const twentyFourHourMatch = text.match(
-    /\b(?:at\s*)?([01]?\d|2[0-3]):([0-5]\d)\b/
-  );
-
-  if (twentyFourHourMatch) {
-    return `${String(Number(twentyFourHourMatch[1])).padStart(2, "0")}:${twentyFourHourMatch[2]}`;
-  }
-
-  return null;
-}
-
-function getMinutes(time) {
-  const [hours, minutes] = time.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function addMinutesToTime(time, duration) {
-  const totalMinutes = getMinutes(time) + duration;
-
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-function formatTimeLabel(time) {
-  const [hours, minutes] = time.split(":").map(Number);
-
-  return new Intl.DateTimeFormat("en", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(2000, 0, 1, hours, minutes));
-}
+import { generateScheduleProposal } from "../../services/aiService";
 
 function createMessage(role, content) {
   return {
@@ -87,9 +19,50 @@ function createMessage(role, content) {
   };
 }
 
-export default function AIOrganiser({ onEventAdded }) {
-  const { scheduleBlocks, addScheduleBlock } = useSchedule();
+function formatDate(dateString) {
+  // Parse the date as a local calendar date, not UTC.
+  const [year, month, day] = dateString.split("-").map(Number);
 
+  return new Date(year, month - 1, day).toLocaleDateString(
+    undefined,
+    {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }
+  );
+}
+
+function formatTime(time) {
+  const [hours, minutes] = time.split(":").map(Number);
+
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(2000, 0, 1, hours, minutes));
+}
+
+function getErrorMessage(error) {
+  if (error.status === 401) {
+    return "Your session may have expired. Please sign in again.";
+  }
+
+  if (error.status === 429) {
+    return "You've reached the AI suggestion limit. Please wait before trying again.";
+  }
+
+  if (error.status === 503) {
+    return error.message || "The AI service is temporarily unavailable. Please try again later.";
+  }
+
+  if (error.status === 504) {
+    return "The AI request took too long. Your goal is still available; please try again.";
+  }
+
+  return error.message || "Something went wrong. Please try again.";
+}
+
+export default function AIOrganiser() {
   const [assistantMessage, setAssistantMessage] = useState("");
 
   const [messages, setMessages] = useState([
@@ -97,216 +70,67 @@ export default function AIOrganiser({ onEventAdded }) {
       id: "welcome",
       role: "assistant",
       content:
-        "Hi! Tell me what you would like to schedule. I can help you organise your time.",
+        "Hi! Tell me what you want to accomplish, and I'll create a schedule proposal using your tasks and existing calendar commitments.",
     },
   ]);
 
-  const [pendingRequest, setPendingRequest] = useState(null);
-  const [pendingEvent, setPendingEvent] = useState(null);
+  const [proposal, setProposal] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  function reply(content) {
+  function addMessage(role, content) {
     setMessages((current) => [
       ...current,
-      createMessage("assistant", content),
+      createMessage(role, content),
     ]);
   }
 
-  function handleAssistantSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
-    const userText = assistantMessage.trim();
+    const goal = assistantMessage.trim();
 
-    if (!userText) return;
+    if (!goal || loading) return;
 
-    setMessages((current) => [
-      ...current,
-      createMessage("user", userText),
-    ]);
-
+    addMessage("user", goal);
     setAssistantMessage("");
+    setProposal(null);
+    setErrorMessage("");
+    setLoading(true);
 
-    if (pendingEvent) {
-      reply("Please confirm or cancel the proposed event before starting another scheduling request.");
-      return;
-    }
+    try {
+      const result = await generateScheduleProposal({
+        goal,
+        planningDays: 5,
+      });
 
-    let request = pendingRequest;
+      setProposal(result);
 
-    // Start a new scheduling request
-    if (!request) {
-      const isLunchRequest = /\b(lunch|break)\b/i.test(userText);
-
-      if (!isLunchRequest) {
-        reply(
-          "I'm currently set up to schedule lunch breaks. Try saying: Add a lunch break tomorrow."
+      if (result.items?.length) {
+        addMessage(
+          "assistant",
+          `I've prepared ${result.items.length} suggested calendar event${result.items.length === 1 ? "" : "s"}. Review the proposal below. Nothing has been saved yet.`
         );
-        return;
+      } else {
+        addMessage(
+          "assistant",
+          "I couldn't find any suitable calendar events for that request. Try describing your goal in more detail."
+        );
       }
+    } catch (error) {
+      const message = getErrorMessage(error);
 
-      request = {
-        title: "Lunch break",
-        durationMinutes: 60,
-        date: getDateFromText(userText),
-      };
+      setErrorMessage(message);
+      addMessage("assistant", message);
+    } finally {
+      setLoading(false);
     }
-
-    // Find the requested date
-    const requestedDate =
-      request.date || getDateFromText(userText);
-
-    if (!requestedDate) {
-      setPendingRequest(request);
-
-      reply(
-        "What day should I schedule your lunch break? You can say today or tomorrow."
-      );
-      return;
-    }
-
-    // Find the requested time
-    const startTime =
-      getTimeFromText(userText) || request.startTime;
-
-    if (!startTime) {
-      setPendingRequest({
-        ...request,
-        date: requestedDate,
-      });
-
-      reply(
-        "What time would you like your lunch break? For example, 12 PM or 1:30 PM."
-      );
-      return;
-    }
-
-    const endTime = addMinutesToTime(
-      startTime,
-      request.durationMinutes
-    );
-
-    // Calendar currently displays 8 AM to 8 PM
-    if (
-      getMinutes(startTime) < 480 ||
-      getMinutes(endTime) > 1200
-    ) {
-      setPendingRequest({
-        ...request,
-        date: requestedDate,
-      });
-
-      reply(
-        "Please choose a time between 8 AM and 7 PM so the full lunch break fits on your calendar."
-      );
-      return;
-    }
-
-    // Check for overlapping events
-    const conflict = scheduleBlocks.find((block) => {
-      if (block.date !== requestedDate) return false;
-
-      const existingStart = getMinutes(
-        block.startTime || "09:00"
-      );
-
-      const existingEnd = getMinutes(
-        block.endTime || "10:00"
-      );
-
-      return (
-        getMinutes(startTime) < existingEnd &&
-        getMinutes(endTime) > existingStart
-      );
-    });
-
-    if (conflict) {
-      setPendingRequest({
-        ...request,
-        date: requestedDate,
-      });
-
-      reply(
-        `That time conflicts with "${conflict.title}" (${formatTimeLabel(conflict.startTime)} – ${formatTimeLabel(conflict.endTime)}). What other time would work for you?`
-      );
-
-      return;
-    }
-
-    // Prepare the event for confirmation
-    setPendingRequest(null);
-
-    setPendingEvent({
-      title: request.title,
-      date: requestedDate,
-      startTime,
-      endTime,
-      category: "Personal",
-    });
-
-    reply(
-      "I've prepared your lunch break. Review the details below before adding it to your calendar."
-    );
-  }
-
-  function confirmSchedule() {
-    if (!pendingEvent) return;
-
-    // Check again before saving in case the calendar changed
-    const conflict = scheduleBlocks.find((block) => {
-      if (block.date !== pendingEvent.date) return false;
-
-      return (
-        getMinutes(pendingEvent.startTime) <
-          getMinutes(block.endTime || "10:00") &&
-        getMinutes(pendingEvent.endTime) >
-          getMinutes(block.startTime || "09:00")
-      );
-    });
-
-    if (conflict) {
-      setPendingEvent(null);
-      setPendingRequest({
-        title: "Lunch break",
-        date: pendingEvent.date,
-        durationMinutes: 60,
-      });
-
-      reply(
-        `This time now conflicts with "${conflict.title}". Please choose another time.`
-      );
-
-      return;
-    }
-
-    addScheduleBlock({
-      ...pendingEvent,
-      source: "AI Organiser",
-    });
-
-    const addedDate = pendingEvent.date;
-
-    setPendingEvent(null);
-    setPendingRequest(null);
-
-    onEventAdded?.(addedDate);
-
-    reply(
-      "Your lunch break has been added to your calendar successfully!"
-    );
-  }
-
-  function cancelSchedule() {
-    setPendingEvent(null);
-    setPendingRequest(null);
-
-    reply(
-      "No problem. I haven't added anything to your calendar."
-    );
   }
 
   return (
-    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-0 bg-white shadow-none">
+    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white shadow-none">
 
-      {/* AI HEADER */}
+      {/* HEADER */}
       <div className="flex items-center gap-3 border-b border-slate-100 bg-emerald-50/50 p-5">
         <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-700 text-white">
           <Sparkles size={21} aria-hidden="true" />
@@ -322,10 +146,13 @@ export default function AIOrganiser({ onEventAdded }) {
           </p>
         </div>
 
-        <span
-          className="ml-auto size-2 shrink-0 rounded-full bg-emerald-500"
-          aria-label="Prototype available"
-        />
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-emerald-700">
+          <span
+            className="size-2 rounded-full bg-emerald-500"
+            aria-hidden="true"
+          />
+          AI powered
+        </span>
       </div>
 
       {/* CONVERSATION */}
@@ -366,82 +193,129 @@ export default function AIOrganiser({ onEventAdded }) {
           </div>
         ))}
 
-        {/* EVENT PROPOSAL */}
-        {pendingEvent && (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-            <p className="text-sm font-semibold text-emerald-950">
-              Proposed schedule
-            </p>
-
-            <p className="mt-3 font-semibold text-slate-900">
-              {pendingEvent.title}
-            </p>
-
-            <p className="mt-1 text-xs text-slate-600">
-              {new Date(
-                `${pendingEvent.date}T00:00:00`
-              ).toLocaleDateString("en", {
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-              })}
-            </p>
-
-            <p className="mt-1 text-xs text-slate-600">
-              {formatTimeLabel(pendingEvent.startTime)} –{" "}
-              {formatTimeLabel(pendingEvent.endTime)}
-            </p>
-
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                onClick={confirmSchedule}
-                className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-              >
-                Confirm
-              </button>
-
-              <button
-                type="button"
-                onClick={cancelSchedule}
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-              >
-                Cancel
-              </button>
-            </div>
+        {/* LOADING */}
+        {loading && (
+          <div
+            className="flex items-center gap-2 text-sm text-slate-500"
+            role="status"
+            aria-live="polite"
+          >
+            <LoaderCircle
+              size={17}
+              className="animate-spin text-emerald-700"
+              aria-hidden="true"
+            />
+            Gemini is organising your schedule...
           </div>
         )}
 
-        {/* QUICK SUGGESTIONS */}
-        {messages.length === 1 && !pendingEvent && (
-          <div className="mt-2 space-y-2">
-            {[
-              "Add a lunch break tomorrow",
-              "Add a lunch break today",
-            ].map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                onClick={() => setAssistantMessage(suggestion)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-left text-xs font-medium text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-              >
-                {suggestion}
-              </button>
-            ))}
+        {/* ERROR DETAILS */}
+        {errorMessage && (
+          <div
+            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+            role="alert"
+          >
+            <AlertCircle
+              size={17}
+              className="mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <p>{errorMessage}</p>
           </div>
+        )}
+
+        {/* PROPOSAL */}
+        {proposal && proposal.items?.length > 0 && (
+          <section
+            className="space-y-3"
+            aria-label="AI generated schedule proposal"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Proposed schedule
+              </h3>
+
+              <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800">
+                {proposal.items.length} events
+              </span>
+            </div>
+
+            {proposal.items.map((item, index) => (
+              <article
+                key={`${item.date}-${item.start_time}-${index}`}
+                className="rounded-xl border border-slate-200 bg-white p-4"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                    <CalendarDays
+                      size={17}
+                      aria-hidden="true"
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-sm font-semibold text-slate-900">
+                      {item.title}
+                    </h4>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      {formatDate(item.date)}
+                    </p>
+
+                    <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+                      <Clock3
+                        size={13}
+                        aria-hidden="true"
+                      />
+
+                      {formatTime(item.start_time)} –{" "}
+                      {formatTime(item.end_time)}
+                    </p>
+
+                    <span className="mt-2 inline-block rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">
+                      {item.category}
+                    </span>
+                  </div>
+                </div>
+              </article>
+            ))}
+
+            {/* WARNINGS */}
+            {proposal.warnings?.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-xs font-semibold text-amber-900">
+                  Scheduling warnings
+                </p>
+
+                {proposal.warnings.map((warning, index) => (
+                  <p
+                    key={index}
+                    className="text-xs leading-5 text-amber-800"
+                  >
+                    {warning}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <p className="text-xs leading-5 text-slate-500">
+              This is a proposal only. Review and approve the
+              events before they are added to your calendar.
+            </p>
+          </section>
         )}
       </div>
 
-      {/* MESSAGE INPUT */}
+      {/* INPUT */}
       <form
-        onSubmit={handleAssistantSubmit}
+        onSubmit={handleSubmit}
         className="border-t border-slate-100 bg-slate-50/50 p-4"
       >
         <label
           htmlFor="planner-assistant"
           className="sr-only"
         >
-          Tell the AI Organiser what you need to plan
+          Tell the AI Organiser what you want to plan
         </label>
 
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100">
@@ -453,21 +327,31 @@ export default function AIOrganiser({ onEventAdded }) {
               setAssistantMessage(event.target.value)
             }
             placeholder="What would you like to plan?"
-            className="min-w-0 flex-1 bg-transparent px-2 text-sm text-slate-800 outline-none placeholder:text-slate-400"
+            maxLength={2000}
+            disabled={loading}
+            className="min-w-0 flex-1 bg-transparent px-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60"
           />
 
           <button
             type="submit"
             aria-label="Send planning request"
-            disabled={!assistantMessage.trim()}
+            disabled={!assistantMessage.trim() || loading}
             className="rounded-lg bg-emerald-700 p-2.5 text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Send size={17} aria-hidden="true" />
+            {loading ? (
+              <LoaderCircle
+                size={17}
+                className="animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Send size={17} aria-hidden="true" />
+            )}
           </button>
         </div>
 
         <p className="mt-2 text-center text-[10px] text-slate-400">
-          AI scheduling prototype · Real AI integration comes later
+          Powered by Gemini · Review AI suggestions before saving
         </p>
       </form>
     </aside>

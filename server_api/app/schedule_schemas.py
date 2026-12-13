@@ -11,6 +11,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Field,
     StringConstraints,
     model_validator,
     with_config,
@@ -89,6 +90,14 @@ class ScheduleCreate(BaseModel):
             raise ValueError("End time must be later than start time")
 
         return self
+
+
+class ScheduleBatchCreate(BaseModel):
+    """A batch of schedule sessions awaiting approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ScheduleCreate] = Field(min_length=1, max_length=50)
 
 
 @with_config(
