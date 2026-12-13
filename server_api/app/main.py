@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-
+import logging
+import sys
 from . import __version__
 from .config import settings
 from .database import init_db
@@ -16,14 +17,22 @@ from .routers import (
     task_breakdown,
     tasks,
     schedules,
+    ai_scheduling,
 )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    """Initialize application resources during startup."""
     init_db()
     yield
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s: %(name)s: %(message)s",
+    stream=sys.stdout,
+    force=True,
+)
 
 app = FastAPI(
     title=f"{settings.app_name} API",
@@ -37,6 +46,7 @@ app = FastAPI(
 )
 
 
+# Configure Cross-Origin Resource Sharing.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -57,6 +67,9 @@ app.include_router(do_next.router, prefix=settings.api_prefix)
 app.include_router(task_breakdown.router, prefix=settings.api_prefix)
 
 app.include_router(tasks.router, prefix=settings.api_prefix)
+
+# Register AI scheduling before regular schedule routes.
+app.include_router(ai_scheduling.router, prefix=settings.api_prefix)
 app.include_router(schedules.router, prefix=settings.api_prefix)
 
 
@@ -64,6 +77,7 @@ app.include_router(schedules.router, prefix=settings.api_prefix)
 
 @app.get("/", tags=["health"])
 def root() -> dict[str, str]:
+    """Return basic API information."""
     return {
         "name": settings.app_name,
         "status": "ok",
@@ -72,6 +86,7 @@ def root() -> dict[str, str]:
 
 @app.get("/health", tags=["health"])
 def health() -> dict[str, str]:
+    """Check whether the API is responding."""
     return {
         "status": "ok",
         "environment": settings.environment,
