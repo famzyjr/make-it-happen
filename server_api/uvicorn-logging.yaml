@@ -1,0 +1,39 @@
+version: 1
+disable_existing_loggers: false
+formatters:
+  default:
+    (): uvicorn.logging.DefaultFormatter
+    fmt: '%(levelprefix)s %(message)s'
+  access:
+    (): uvicorn.logging.AccessFormatter
+    fmt: '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s'
+  application:
+    format: '%(levelname)s: %(name)s: %(message)s'
+handlers:
+  default:
+    class: logging.StreamHandler
+    formatter: default
+    stream: ext://sys.stderr
+  access:
+    class: logging.StreamHandler
+    formatter: access
+    stream: ext://sys.stdout
+  application:
+    class: logging.StreamHandler
+    formatter: application
+    stream: ext://sys.stderr
+loggers:
+  uvicorn:
+    level: INFO
+    handlers: [default]
+    propagate: false
+  uvicorn.error:
+    level: INFO
+  uvicorn.access:
+    level: INFO
+    handlers: [access]
+    propagate: false
+  app:
+    level: INFO
+    handlers: [application]
+    propagate: false

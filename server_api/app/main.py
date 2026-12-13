@@ -5,11 +5,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import logging
-import sys
+
 from . import __version__
 from .config import settings
-from .database import init_db
+from .database import DatabaseError, init_db
 from .routers import (
     auth,
     captures,
@@ -24,15 +23,13 @@ from .routers import (
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Initialize application resources during startup."""
-    init_db()
+    try:
+        init_db()
+    except DatabaseError:
+        # ASGI servers log the lifespan traceback. Driver errors can contain DSN details.
+        raise RuntimeError("Could not initialize the application database.") from None
     yield
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(levelname)s: %(name)s: %(message)s",
-    stream=sys.stdout,
-    force=True,
-)
 
 app = FastAPI(
     title=f"{settings.app_name} API",

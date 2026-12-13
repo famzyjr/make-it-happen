@@ -80,7 +80,7 @@ venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env          # Windows: copy .env.example .env
 # Edit .env and set DATABASE_URL to your PostgreSQL connection string.
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000
 ```
 
 Tables are created automatically on startup. The API is available at
@@ -156,8 +156,8 @@ npm run lint      # Run ESLint
 
 ```bash
 cd server_api
-uvicorn app.main:app --reload --port 8000   # Development server
-uvicorn app.main:app --host 0.0.0.0 --port 8000  # Network-accessible
+uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8000   # Development server
+uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port 8000  # Network-accessible
 ```
 
 ## Deployment notes
@@ -166,7 +166,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000  # Network-accessible
   `client/vercel.json` rewrites all routes to `index.html` for React Router.
 - Deploy `server_api/` to Render with the included `render.yaml` blueprint. It
   creates a Python web service and a Render PostgreSQL database. Start command:
-  `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+  `uvicorn app.main:app --log-config uvicorn-logging.yaml --host 0.0.0.0 --port $PORT`.
 - Set `VITE_API_URL` to the public API URL in the frontend build environment.
 - Add the deployed frontend origin to `CORS_ORIGINS` on the backend.
 - Use a managed PostgreSQL database (Render PostgreSQL, Neon, Supabase, etc.).
@@ -185,7 +185,7 @@ API.
 If the database was reset or recreated, register again.
 
 **Port already in use.** Run the API on another port with
-`uvicorn app.main:app --reload --port 8001` and set
+`uvicorn app.main:app --log-config uvicorn-logging.yaml --reload --port 8001` and set
 `VITE_API_URL=http://localhost:8001`.
 
 ## Documentation
