@@ -67,4 +67,4 @@ class ScheduleProposalResponse(StrictModel):
     """AI-generated schedule proposal. Not persisted automatically."""
 
     items: list[ScheduleProposalItem] = Field(max_length=50)
-    warnings: list[WarningText] = Field(default_factory=list, max_length=20)
+    warnings: list[WarningText] = Field(max_length=20)

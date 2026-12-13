@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from .errors import AIError
 from .provider import StructuredProvider
 from .scheduling_schemas import (
     SchedulePlanningRequest,
@@ -211,13 +212,16 @@ return an empty items list and explain the limitation in warnings.
         try:
             proposal = ScheduleProposalResponse.model_validate_json(raw)
         except ValidationError:
-            raise
+            raise AIError("ai_invalid_output") from None
 
-        self._validate_planning_dates(
-            proposal.items,
-            start_date=today,
-            end_date=last_day,
-        )
+        try:
+            self._validate_planning_dates(
+                proposal.items,
+                start_date=today,
+                end_date=last_day,
+            )
+        except ValueError:
+            raise AIError("ai_invalid_output") from None
 
         self._add_conflict_warnings(
             proposal,
