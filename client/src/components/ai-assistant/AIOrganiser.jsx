@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   AlertCircle,
   CalendarDays,
+  CheckCircle2,
   Clock3,
   LoaderCircle,
   Send,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { generateScheduleProposal } from "../../services/aiService";
+import { useSchedule } from "../../context/ScheduleContext";
 
 function createMessage(role, content) {
   return {
@@ -52,7 +54,10 @@ function getErrorMessage(error) {
   }
 
   if (error.status === 503) {
-    return error.message || "The AI service is temporarily unavailable. Please try again later.";
+    return (
+      error.message ||
+      "The AI service is temporarily unavailable. Please try again later."
+    );
   }
 
   if (error.status === 504) {
@@ -63,6 +68,8 @@ function getErrorMessage(error) {
 }
 
 export default function AIOrganiser() {
+  const { addScheduleBlocks } = useSchedule();
+
   const [assistantMessage, setAssistantMessage] = useState("");
 
   const [messages, setMessages] = useState([
@@ -76,6 +83,8 @@ export default function AIOrganiser() {
 
   const [proposal, setProposal] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [isApproving, setIsApproving] = useState(false);
+  const [isApproved, setIsApproved] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   function addMessage(role, content) {
@@ -90,11 +99,12 @@ export default function AIOrganiser() {
 
     const goal = assistantMessage.trim();
 
-    if (!goal || loading) return;
+    if (!goal || loading || isApproving) return;
 
     addMessage("user", goal);
     setAssistantMessage("");
     setProposal(null);
+    setIsApproved(false);
     setErrorMessage("");
     setLoading(true);
 
@@ -124,6 +134,44 @@ export default function AIOrganiser() {
       addMessage("assistant", message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleApprove() {
+    if (
+      !proposal?.items?.length ||
+      isApproving ||
+      isApproved
+    ) {
+      return;
+    }
+
+    setIsApproving(true);
+    setErrorMessage("");
+
+    try {
+      const savedBlocks = await addScheduleBlocks(proposal.items);
+
+      // ScheduleContext returns null if the backend request fails.
+      if (!savedBlocks) {
+        setErrorMessage(
+          "Unable to save your proposed schedule. Please check your connection and try again."
+        );
+        return;
+      }
+
+      setIsApproved(true);
+
+      addMessage(
+        "assistant",
+        `Your schedule has been saved successfully! ${savedBlocks.length} event${savedBlocks.length === 1 ? " is" : "s are"} now in your calendar.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        getErrorMessage(error)
+      );
+    } finally {
+      setIsApproving(false);
     }
   }
 
@@ -182,6 +230,7 @@ export default function AIOrganiser() {
               {message.role === "assistant" && (
                 <div className="mb-2 flex items-center gap-2 text-emerald-700">
                   <Sparkles size={14} aria-hidden="true" />
+
                   <span className="text-xs font-semibold">
                     AI Organiser
                   </span>
@@ -193,7 +242,7 @@ export default function AIOrganiser() {
           </div>
         ))}
 
-        {/* LOADING */}
+        {/* AI LOADING */}
         {loading && (
           <div
             className="flex items-center gap-2 text-sm text-slate-500"
@@ -205,7 +254,25 @@ export default function AIOrganiser() {
               className="animate-spin text-emerald-700"
               aria-hidden="true"
             />
+
             Gemini is organising your schedule...
+          </div>
+        )}
+
+        {/* APPROVAL LOADING */}
+        {isApproving && (
+          <div
+            className="flex items-center gap-2 text-sm text-slate-500"
+            role="status"
+            aria-live="polite"
+          >
+            <LoaderCircle
+              size={17}
+              className="animate-spin text-emerald-700"
+              aria-hidden="true"
+            />
+
+            Saving your proposed events...
           </div>
         )}
 
@@ -220,6 +287,7 @@ export default function AIOrganiser() {
               className="mt-0.5 shrink-0"
               aria-hidden="true"
             />
+
             <p>{errorMessage}</p>
           </div>
         )}
@@ -299,9 +367,48 @@ export default function AIOrganiser() {
             )}
 
             <p className="text-xs leading-5 text-slate-500">
-              This is a proposal only. Review and approve the
-              events before they are added to your calendar.
+              {isApproved
+                ? "These events have been saved to your calendar."
+                : "Review the proposed events before adding them to your calendar."}
             </p>
+
+            {/* APPROVE SCHEDULE */}
+            <button
+              type="button"
+              onClick={handleApprove}
+              disabled={isApproving || isApproved}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isApproving ? (
+                <>
+                  <LoaderCircle
+                    size={17}
+                    className="animate-spin"
+                    aria-hidden="true"
+                  />
+
+                  Saving schedule...
+                </>
+              ) : isApproved ? (
+                <>
+                  <CheckCircle2
+                    size={17}
+                    aria-hidden="true"
+                  />
+
+                  Schedule saved
+                </>
+              ) : (
+                <>
+                  <CalendarDays
+                    size={17}
+                    aria-hidden="true"
+                  />
+
+                  Approve schedule
+                </>
+              )}
+            </button>
           </section>
         )}
       </div>
@@ -328,14 +435,18 @@ export default function AIOrganiser() {
             }
             placeholder="What would you like to plan?"
             maxLength={2000}
-            disabled={loading}
+            disabled={loading || isApproving}
             className="min-w-0 flex-1 bg-transparent px-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60"
           />
 
           <button
             type="submit"
             aria-label="Send planning request"
-            disabled={!assistantMessage.trim() || loading}
+            disabled={
+              !assistantMessage.trim() ||
+              loading ||
+              isApproving
+            }
             className="rounded-lg bg-emerald-700 p-2.5 text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {loading ? (
