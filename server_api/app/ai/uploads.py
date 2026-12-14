@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from threading import BoundedSemaphore
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
 from python_multipart.multipart import parse_options_header
 from starlette.concurrency import run_in_threadpool
@@ -12,8 +12,10 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from .capture_limits import MAX_UPLOAD_BYTES
 from .errors import AIError
-from .images import MAX_UPLOAD_BYTES, normalize_image
+from .images import normalize_image
+from .pdf import extract_pdf
 from .schemas import CaptureTimezone
 from .worker_input import ImagePart
 
@@ -66,7 +68,26 @@ class CaptureMultipartParser(MultiPartParser):
         return form
 
 
-async def read_image_upload(request: Request) -> tuple[ImagePart, str]:
+async def read_pdf_upload(request: Request, data: bytes) -> str:
+    async def wait_for_disconnect() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    parser = asyncio.create_task(extract_pdf(data))
+    disconnect = asyncio.create_task(wait_for_disconnect())
+    try:
+        await asyncio.wait((parser, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        if disconnect.done():
+            disconnect.result()
+            raise HTTPException(status_code=499, detail="Client disconnected")
+        return parser.result()
+    finally:
+        parser.cancel()
+        disconnect.cancel()
+        await asyncio.gather(parser, disconnect, return_exceptions=True)
+
+
+async def read_capture_upload(request: Request) -> tuple[ImagePart | str, str]:
     if not _UPLOAD_SLOTS.acquire(blocking=False):
         raise AIError("ai_unavailable")
     decode = None
@@ -98,6 +119,9 @@ async def read_image_upload(request: Request) -> tuple[ImagePart, str]:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
         finally:
             await form.close()
+
+        if data.startswith(b"%PDF"):
+            return await read_pdf_upload(request, data), timezone
 
         decode = asyncio.create_task(run_in_threadpool(normalize_image, data))
         _DECODES.add(decode)

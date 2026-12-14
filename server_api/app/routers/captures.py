@@ -1,4 +1,4 @@
-"""Authenticated, transient task suggestions from text or an image."""
+"""Authenticated, transient task suggestions from text, images or documents."""
 
 import logging
 from functools import lru_cache
@@ -9,9 +9,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from ..ai.errors import AIError, ERRORS
+from ..ai.capture_limits import MAX_PDF_PAGES, MAX_SOURCE_CHARACTERS, MAX_UPLOAD_BYTES
+from ..ai.errors import AIError, ERRORS, PDF_ERRORS
 from ..ai.extraction import ExtractionService
-from ..ai.images import MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES
+from ..ai.images import MAX_IMAGE_PIXELS
 from ..ai.limits import UsageLimiter
 from ..ai.provider import GeminiProvider
 from ..ai.schemas import (
@@ -21,7 +22,7 @@ from ..ai.schemas import (
     ExtractionResponse,
     SafeValidationResponse,
 )
-from ..ai.uploads import TIMEZONE_ADAPTER, read_image_upload
+from ..ai.uploads import TIMEZONE_ADAPTER, read_capture_upload
 from ..config import settings
 from ..dependencies import get_current_user
 from ..schemas import UserPublic
@@ -121,14 +122,15 @@ SUCCESS_EXAMPLE = {
     "warnings": [],
 }
 
-def error_responses(*statuses: int) -> dict[int, dict]:
+def error_responses(*statuses: int, include_pdf: bool = False) -> dict[int, dict]:
+    errors = {code: error for code, error in ERRORS.items() if include_pdf or code not in PDF_ERRORS}
     return {
         status: {
             "model": AIErrorResponse,
-            "description": ", ".join(code for code, (value, _) in ERRORS.items() if value == status),
+            "description": ", ".join(code for code, (value, _) in errors.items() if value == status),
             "content": {"application/json": {"examples": {
                 code: {"value": {"detail": detail, "code": code}}
-                for code, (value, detail) in ERRORS.items() if value == status
+                for code, (value, detail) in errors.items() if value == status
             }}},
         }
         for status in statuses
@@ -186,14 +188,17 @@ IMAGE_SUCCESS_EXAMPLE = {
 @file_router.post(
     "/extract-file",
     response_model=ExtractionResponse,
-    summary="Extract reviewable task drafts from an image",
+    summary="Extract reviewable task drafts from an image or PDF",
     description=(
-        "Requires a valid bearer session and a multipart form containing one JPEG or PNG "
-        "and one IANA timezone. Single-frame images only. "
+        "Requires a valid bearer session and a multipart form containing one single-frame "
+        "JPEG or PNG or one unencrypted text-layer PDF, plus one IANA timezone. "
         f"Maximum file size is {MAX_UPLOAD_BYTES:,} bytes (5 MB). "
-        f"Maximum decoded resolution is {MAX_IMAGE_PIXELS:,} pixels (16 megapixels). "
+        f"Images may have up to {MAX_IMAGE_PIXELS:,} decoded pixels (16 megapixels). "
+        f"PDFs may have up to {MAX_PDF_PAGES} pages and {MAX_SOURCE_CHARACTERS:,} extracted characters. "
+        "Scanned PDFs without a readable text layer require pasted text. "
         "Returns up to five editable drafts or an empty list. Relative deadlines use "
-        "the server date in the supplied timezone. Uploads and drafts are never saved."
+        "the server date in the supplied timezone. Uploads, source text and drafts are transient. "
+        "Explicit user confirmation is required before a separate task save."
     ),
     openapi_extra={
         # Declaring File/Form parameters would make FastAPI parse before auth.
@@ -205,7 +210,10 @@ IMAGE_SUCCESS_EXAMPLE = {
                     "additionalProperties": False,
                     "required": ["file", "timezone"],
                     "properties": {
-                        "file": {"type": "string", "format": "binary", "description": "Single-frame JPEG or PNG"},
+                        "file": {
+                            "type": "string", "format": "binary",
+                            "description": "Single-frame JPEG or PNG or unencrypted text-layer PDF",
+                        },
                         "timezone": TIMEZONE_ADAPTER.json_schema(),
                     },
                 },
@@ -217,8 +225,8 @@ IMAGE_SUCCESS_EXAMPLE = {
             "drafts": {"value": IMAGE_SUCCESS_EXAMPLE},
             "no_action": {"value": {"drafts": [], "warnings": []}},
         }}}},
-        **error_responses(401, 413, 415, 422),
         **AI_RESPONSES,
+        **error_responses(401, 413, 415, 422, 503, 504, include_pdf=True),
     },
 )
 async def extract_file(
@@ -228,8 +236,10 @@ async def extract_file(
     limiter: UsageLimiter = Depends(get_usage_limiter),
 ) -> ExtractionResponse:
     limiter.acquire(current_user.id)
-    image, timezone = await read_image_upload(request)
-    return await service.extract_image(image, timezone)
+    source, timezone = await read_capture_upload(request)
+    if isinstance(source, str):
+        return await service.extract(ExtractRequest(text=source, timezone=timezone))
+    return await service.extract_image(source, timezone)
 
 
 router.include_router(file_router)
