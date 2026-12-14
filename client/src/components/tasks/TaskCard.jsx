@@ -4,8 +4,11 @@ import { Badge, Button, Card } from "../ui/Primitives";
 
 const priorityTones = { High: "error", Medium: "warning", Low: "success" };
 
-export default function TaskCard({ task, onToggle, onEdit, onDelete }) {
+export default function TaskCard({ task, onToggle, onEdit, onDelete, pending = false }) {
   const isCompleted = task.status === "Completed";
+  const subtasks = task.subtasks || [];
+  const completedCount = subtasks.filter((subtask) => subtask.completed_at).length;
+  const progress = subtasks.length ? Math.round((completedCount / subtasks.length) * 100) : 0;
 
   return (
     <Card as="article" className="flex flex-wrap items-start gap-2 p-3 sm:items-center sm:gap-3 sm:p-4">
@@ -15,6 +18,7 @@ export default function TaskCard({ task, onToggle, onEdit, onDelete }) {
         onClick={() => onToggle(task.id)}
         aria-label={`Mark ${task.title} as ${isCompleted ? "pending" : "completed"}`}
         aria-pressed={isCompleted}
+        disabled={pending}
       >
         <span aria-hidden="true" className={`grid size-5 place-items-center rounded-full border ${isCompleted ? "border-primary bg-primary text-white" : "border-control-line"}`}>
           {isCompleted && <Check size={13} strokeWidth={3} />}
@@ -39,6 +43,14 @@ export default function TaskCard({ task, onToggle, onEdit, onDelete }) {
               <Clock3 size={14} aria-hidden="true" />
               <time dateTime={task.dueDate}>{task.dueDate}</time>
             </span>
+          )}
+          {task.estimatedMinutes !== "" && task.estimatedMinutes != null && (
+            <span className="flex items-center gap-1 text-xs text-muted">
+              <Clock3 size={14} aria-hidden="true" /> {task.estimatedMinutes} min
+            </span>
+          )}
+          {subtasks.length > 0 && (
+            <span className="text-xs font-medium text-muted">{completedCount}/{subtasks.length} subtasks · {progress}%</span>
           )}
         </div>
       </div>

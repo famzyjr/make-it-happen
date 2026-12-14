@@ -199,6 +199,23 @@ or reopening the parent does not change subtask completion, and subtask
 updates do not complete the parent. Completing a task sets its
 `completed_at`; reopening it clears that timestamp.
 
+### Frontend task service and context interfaces
+
+The existing client adapters keep the API mapping in
+`client/src/services/taskService.js`. Task consumers may use the
+`appendSubtasks(taskId, subtasks, session, signal)`,
+`updateSubtask(taskId, subtaskId, changes, session, signal)`,
+`deleteSubtask(taskId, subtaskId, session, signal)`, and
+`generateTaskBreakdown(payload, session, signal)` exports. These methods accept
+the authenticated session and return the frontend-mapped complete task, except
+for breakdown, which returns transient suggestions.
+
+`TaskContext` continues to expose `tasks`, loading/error state, and existing
+task create/update/delete/toggle operations. Subtask mutations also reconcile
+canonical server state through `replaceTask(updatedTask)`. Consumers must not
+mutate task or subtask arrays locally and must not infer completion from parent
+status or subtask progress.
+
 ## Do-Next
 
 `GET /api/tasks/do-next?timezone=Africa%2FLagos`

@@ -70,7 +70,25 @@ function toBackendTask(task) {
         : Number(task.estimatedMinutes);
   }
 
+  if ("subtasks" in task) {
+    payload.subtasks = (task.subtasks || []).map((subtask) => ({
+      title: subtask.title,
+      ...(subtask.estimatedMinutes !== undefined && subtask.estimatedMinutes !== ""
+        ? { estimated_minutes: Number(subtask.estimatedMinutes) }
+        : {}),
+    }));
+  }
+
   return payload;
+}
+
+function toBackendSubtasks(subtasks) {
+  return subtasks.map((subtask) => ({
+    title: subtask.title,
+    ...(subtask.estimatedMinutes !== "" && subtask.estimatedMinutes != null
+      ? { estimated_minutes: Number(subtask.estimatedMinutes) }
+      : {}),
+  }));
 }
 
 export async function getTasks(session, signal) {
@@ -106,4 +124,64 @@ export function deleteTask(id, session, signal) {
     session,
     signal,
   });
+}
+
+export async function appendSubtasks(id, subtasks, session, signal) {
+  const response = await apiRequest(`/api/tasks/${id}/subtasks`, {
+    method: "POST",
+    body: JSON.stringify({ subtasks: toBackendSubtasks(subtasks) }),
+    session,
+    signal,
+  });
+  return toFrontendTask(response);
+}
+
+export async function updateSubtask(taskId, subtaskId, changes, session, signal) {
+  const payload = {};
+  if ("title" in changes) payload.title = changes.title;
+  if ("estimatedMinutes" in changes) {
+    payload.estimated_minutes =
+      changes.estimatedMinutes === "" || changes.estimatedMinutes == null
+        ? null
+        : Number(changes.estimatedMinutes);
+  }
+  if ("completed" in changes) payload.completed = changes.completed;
+
+  const response = await apiRequest(
+    `/api/tasks/${taskId}/subtasks/${subtaskId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+      session,
+      signal,
+    }
+  );
+  return toFrontendTask(response);
+}
+
+export function deleteSubtask(taskId, subtaskId, session, signal) {
+  return apiRequest(
+    `/api/tasks/${taskId}/subtasks/${subtaskId}`,
+    {
+      method: "DELETE",
+      session,
+      signal,
+    }
+  ).then((response) => toFrontendTask(response));
+}
+
+export async function generateTaskBreakdown(payload, session, signal) {
+  const response = await apiRequest("/api/tasks/breakdown", {
+    method: "POST",
+    body: JSON.stringify({
+      title: payload.title,
+      ...(payload.description ? { description: payload.description } : {}),
+      ...(payload.dueDate ? { due_date: payload.dueDate } : {}),
+      existing_subtasks: payload.existingSubtasks || [],
+    }),
+    session,
+    signal,
+  });
+
+  return response;
 }

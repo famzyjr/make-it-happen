@@ -7,6 +7,7 @@ import { Button, FormControl } from "../ui/Primitives";
 
 const categories = ["Personal", "Education", "Work", "Project", "Other"];
 const priorities = ["Low", "Medium", "High"];
+const statuses = ["Pending", "In progress", "Completed"];
 
 const taskSchema = z.object({
   title: z.string().trim().min(2, "Task title must contain at least 2 characters").max(100, "Task title is too long"),
@@ -14,6 +15,8 @@ const taskSchema = z.object({
   category: z.enum(categories),
   priority: z.enum(priorities),
   dueDate: z.string(),
+  status: z.enum(statuses).optional(),
+  subtasksText: z.string().optional(),
   estimatedMinutes: z.string().refine(
     (value) => value === "" || (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 1440),
     "Enter a whole number from 1 to 1,440"
@@ -35,14 +38,22 @@ export default function TaskForm({ initialData, onSubmit, onCancel }) {
       category: initialData?.category || "Personal",
       priority: initialData?.priority || "Medium",
       dueDate: initialData?.dueDate || "",
+      status: initialData?.status || "Pending",
       estimatedMinutes: initialData ? String(initialData.estimatedMinutes ?? "") : "30",
+      subtasksText: "",
     },
   });
 
   async function submitForm(values) {
     setSubmitError("");
     try {
-      await onSubmit(values);
+      const subtasks = (values.subtasksText || "")
+        .split("\n")
+        .map((title) => title.trim())
+        .filter(Boolean)
+        .slice(0, 8)
+        .map((title) => ({ title, estimatedMinutes: "" }));
+      await onSubmit({ ...values, ...(initialData ? {} : { subtasks }) });
     } catch (error) {
       setSubmitError(error.message || "Unable to save your task.");
     }
@@ -61,6 +72,11 @@ export default function TaskForm({ initialData, onSubmit, onCancel }) {
         <FormControl as="select" label="Priority" error={errors.priority?.message} {...register("priority")}>
           {priorities.map((priority) => <option key={priority}>{priority}</option>)}
         </FormControl>
+        {initialData && (
+          <FormControl as="select" label="Status" {...register("status")}>
+            {statuses.map((status) => <option key={status}>{status}</option>)}
+          </FormControl>
+        )}
         <FormControl label="Due date" type="date" error={errors.dueDate?.message} {...register("dueDate")} />
         <FormControl
           label="Estimated minutes"
@@ -75,6 +91,16 @@ export default function TaskForm({ initialData, onSubmit, onCancel }) {
           {[15, 30, 60, 120].map((minutes) => <option key={minutes} value={minutes} />)}
         </datalist>
       </div>
+
+      {!initialData && (
+        <FormControl
+          as="textarea"
+          label="Subtasks"
+          hint="Add up to eight subtasks, one title per line."
+          rows={4}
+          {...register("subtasksText")}
+        />
+      )}
 
       <div className="ui-dialog-actions border-t border-line pt-4">
         <Button variant="secondary" onClick={onCancel} disabled={isSubmitting}>Cancel</Button>
