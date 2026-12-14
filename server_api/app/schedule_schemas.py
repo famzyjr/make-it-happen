@@ -1,9 +1,8 @@
-
 """Public schedule models and validation for schedule operations."""
 
 import re
 from datetime import date
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import (
     AfterValidator,
@@ -143,3 +142,47 @@ class Schedule(BaseModel):
 
 class ScheduleList(BaseModel):
     items: list[Schedule]
+
+
+class ScheduleMessageError(BaseModel):
+    detail: str
+
+
+class ScheduleValidationIssue(BaseModel):
+    field: str
+    message: str
+
+
+class ScheduleValidationErrorResponse(BaseModel):
+    detail: str
+    code: Literal["validation_error", "invalid_schedule"]
+    errors: list[ScheduleValidationIssue] = Field(default_factory=list)
+
+
+class ScheduleConflictItem(BaseModel):
+    schedule_id: str | None = Field(
+        default=None,
+        description="Conflicting saved block ID; null for a proposal-internal conflict.",
+    )
+    item_index: int | None = Field(
+        default=None,
+        description="Index of the submitted item that conflicts.",
+    )
+    conflicting_item_index: int | None = Field(
+        default=None,
+        description="Other submitted item index for an intra-batch conflict.",
+    )
+    date: CalendarDate = Field(description="Calendar date of the conflict.")
+    start_time: ClockTime = Field(description="Conflicting interval start, inclusive.")
+    end_time: ClockTime = Field(description="Conflicting interval end, exclusive.")
+
+
+class ScheduleConflictResponse(BaseModel):
+    detail: str
+    code: Literal["schedule_conflict"] = "schedule_conflict"
+    conflicts: list[ScheduleConflictItem]
+
+
+class ScheduleInternalErrorResponse(BaseModel):
+    detail: str
+    code: Literal["internal_error"] = "internal_error"

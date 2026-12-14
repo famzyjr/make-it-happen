@@ -1,17 +1,40 @@
-
 """Owner-scoped PostgreSQL persistence for schedules."""
 
+from collections.abc import Mapping
+from typing import Any, cast
 from uuid import uuid4
 
 from psycopg import Connection
 
 from .database import DatabaseError
 from .security import to_iso, utcnow
-from .schedule_schemas import (
-    Schedule,
-    ScheduleChanges,
-    ScheduleCreate,
-)
+from .schedule_schemas import Schedule, ScheduleChanges, ScheduleCreate
+
+
+class ScheduleConflictError(Exception):
+    """A proposed interval conflicts with another block on this calendar."""
+
+    def __init__(self, conflicts: list[dict]):
+        self.conflicts = conflicts
+        super().__init__("Schedule intervals overlap.")
+
+
+class ScheduleOwnerNotFound(Exception):
+    """The authenticated owner disappeared before a schedule mutation."""
+
+
+def lock_schedule_owner(db: Connection, user_id: int) -> None:
+    """Serialize cooperating application mutations until transaction end.
+
+    Direct database writers that bypass this lock are not serialized.
+    """
+
+    owner = db.execute(
+        "SELECT id FROM users WHERE id = %s FOR NO KEY UPDATE",
+        (user_id,),
+    ).fetchone()
+    if owner is None:
+        raise ScheduleOwnerNotFound
 
 
 def list_schedules(
@@ -28,7 +51,6 @@ def list_schedules(
         FROM schedules
         WHERE user_id = %s
     """
-
     parameters = (user_id,)
 
     if schedule_id is not None:
@@ -36,9 +58,8 @@ def list_schedules(
         parameters = (user_id, schedule_id)
 
     query += " ORDER BY date ASC, start_time ASC, id ASC"
-
     return [
-        Schedule(**row)
+        Schedule(**cast(Mapping[str, Any], row))
         for row in db.execute(query, parameters).fetchall()
     ]
 
@@ -50,37 +71,94 @@ def get_schedule(
 ) -> Schedule | None:
     """Retrieve one schedule owned by the authenticated user."""
 
-    schedules = list_schedules(
-        db,
-        user_id,
-        schedule_id=schedule_id,
-    )
-
+    schedules = list_schedules(db, user_id, schedule_id=schedule_id)
     return schedules[0] if schedules else None
 
 
-def create_schedule(
+def _find_overlap(
+    db: Connection,
+    user_id: int,
+    date: str,
+    start_time: str,
+    end_time: str,
+    *,
+    exclude_schedule_id: str | None = None,
+) -> dict | None:
+    query = """
+        SELECT id, date, start_time, end_time
+        FROM schedules
+        WHERE user_id = %s
+          AND date = %s
+          AND start_time < %s
+          AND end_time > %s
+    """
+    parameters: tuple = (user_id, date, end_time, start_time)
+
+    if exclude_schedule_id is not None:
+        query += " AND id <> %s"
+        parameters += (exclude_schedule_id,)
+
+    query += " ORDER BY start_time, id LIMIT 1"
+    row = db.execute(query, parameters).fetchone()
+    return cast(dict[str, str] | None, row)
+
+
+def _conflict_with_saved(index: int, saved: dict) -> dict:
+    return {
+        "schedule_id": saved["id"],
+        "item_index": index,
+        "date": saved["date"],
+        "start_time": saved["start_time"],
+        "end_time": saved["end_time"],
+    }
+
+
+def _raise_if_batch_conflicts(
+    db: Connection,
+    user_id: int,
+    items: list[ScheduleCreate],
+) -> None:
+    for index, item in enumerate(items):
+        saved = _find_overlap(
+            db,
+            user_id,
+            item.date.isoformat(),
+            item.start_time,
+            item.end_time,
+        )
+        if saved is not None:
+            raise ScheduleConflictError([_conflict_with_saved(index, saved)])
+
+        for other_index in range(index):
+            other = items[other_index]
+            if (
+                item.date == other.date
+                and item.start_time < other.end_time
+                and item.end_time > other.start_time
+            ):
+                raise ScheduleConflictError([
+                    {
+                        "item_index": index,
+                        "conflicting_item_index": other_index,
+                        "date": other.date.isoformat(),
+                        "start_time": other.start_time,
+                        "end_time": other.end_time,
+                    }
+                ])
+
+
+def _insert_schedule(
     db: Connection,
     user_id: int,
     payload: ScheduleCreate,
 ) -> Schedule:
-    """Create a schedule for the authenticated user."""
-
     schedule_id = str(uuid4())
     now = to_iso(utcnow())
-
     db.execute(
         """
         INSERT INTO schedules (
-            id,
-            user_id,
-            title,
-            date,
-            start_time,
-            end_time,
-            category,
-            source,
-            created_at
+            id, user_id, title, date, start_time, end_time,
+            category, source, created_at
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
@@ -96,13 +174,32 @@ def create_schedule(
             now,
         ),
     )
-
     schedule = get_schedule(db, user_id, schedule_id)
-
     if schedule is None:
         raise DatabaseError("Inserted schedule could not be retrieved")
-
     return schedule
+
+
+def create_schedules(
+    db: Connection,
+    user_id: int,
+    payloads: list[ScheduleCreate],
+) -> list[Schedule]:
+    """Validate and insert one calendar mutation atomically."""
+
+    lock_schedule_owner(db, user_id)
+    _raise_if_batch_conflicts(db, user_id, payloads)
+    return [_insert_schedule(db, user_id, payload) for payload in payloads]
+
+
+def create_schedule(
+    db: Connection,
+    user_id: int,
+    payload: ScheduleCreate,
+) -> Schedule:
+    """Create a conflict-free schedule for the authenticated owner."""
+
+    return create_schedules(db, user_id, [payload])[0]
 
 
 def update_schedule(
@@ -111,74 +208,70 @@ def update_schedule(
     schedule_id: str,
     changes: ScheduleChanges,
 ) -> Schedule | None:
-    """Update only explicitly supplied fields on an owned schedule."""
+    """Update an owned schedule, validating any changed calendar interval."""
 
-    current = db.execute(
-        """
-        SELECT id, start_time, end_time
-        FROM schedules
-        WHERE id = %s AND user_id = %s
-        FOR UPDATE
-        """,
-        (schedule_id, user_id),
-    ).fetchone()
-
+    lock_schedule_owner(db, user_id)
+    current = cast(
+        dict[str, str] | None,
+        db.execute(
+            """
+            SELECT id, date, start_time, end_time
+            FROM schedules
+            WHERE id = %s AND user_id = %s
+            FOR UPDATE
+            """,
+            (schedule_id, user_id),
+        ).fetchone(),
+    )
     if current is None:
         return None
 
-    updated_values = {
-        "title": changes.get("title", None),
-        "date": changes.get("date", None),
-        "start_time": changes.get("start_time", None),
-        "end_time": changes.get("end_time", None),
-        "category": changes.get("category", None),
-        "source": changes.get("source", None),
-    }
-
-    start_time = (
-        updated_values["start_time"]
-        if "start_time" in changes
-        else current["start_time"]
+    requested_date = changes.get("date")
+    date = requested_date.isoformat() if requested_date is not None else current["date"]
+    start_time = changes.get("start_time", current["start_time"])
+    end_time = changes.get("end_time", current["end_time"])
+    interval_changed = (date, start_time, end_time) != (
+        current["date"],
+        current["start_time"],
+        current["end_time"],
     )
 
-    end_time = (
-        updated_values["end_time"]
-        if "end_time" in changes
-        else current["end_time"]
-    )
+    if interval_changed:
+        if end_time <= start_time:
+            raise ValueError("End time must be later than start time")
+        saved = _find_overlap(
+            db,
+            user_id,
+            date,
+            start_time,
+            end_time,
+            exclude_schedule_id=schedule_id,
+        )
+        if saved is not None:
+            raise ScheduleConflictError([{
+                "schedule_id": saved["id"],
+                "date": saved["date"],
+                "start_time": saved["start_time"],
+                "end_time": saved["end_time"],
+            }])
 
-    if end_time <= start_time:
-        raise ValueError("End time must be later than start time")
-
-    editable_columns = (
-        "title",
-        "date",
-        "start_time",
-        "end_time",
-        "category",
-        "source",
-    )
-
+    editable_columns = ("title", "date", "start_time", "end_time", "category", "source")
     assignments = []
     values = []
-
     for column in editable_columns:
         if column in changes:
-            value = changes[column]
-
             if column == "date":
-                value = value.isoformat()
-
+                assert requested_date is not None
+                value = requested_date.isoformat()
+            else:
+                value = changes.get(column)
             assignments.append(f"{column} = %s")
             values.append(value)
 
     if assignments:
         db.execute(
-            f"""
-            UPDATE schedules
-            SET {", ".join(assignments)}
-            WHERE id = %s AND user_id = %s
-            """,
+            f"UPDATE schedules SET {', '.join(assignments)} "
+            "WHERE id = %s AND user_id = %s",
             (*values, schedule_id, user_id),
         )
 
@@ -190,31 +283,19 @@ def delete_schedule(
     user_id: int,
     schedule_id: str,
 ) -> bool:
-    """Delete only a schedule owned by the authenticated user."""
+    """Delete one schedule belonging to the authenticated owner."""
 
+    lock_schedule_owner(db, user_id)
     cursor = db.execute(
-        """
-        DELETE FROM schedules
-        WHERE id = %s AND user_id = %s
-        """,
+        "DELETE FROM schedules WHERE id = %s AND user_id = %s",
         (schedule_id, user_id),
     )
-
     return cursor.rowcount != 0
 
 
-def delete_all_schedules(
-    db: Connection,
-    user_id: int,
-) -> int:
-    """Delete all schedules belonging to one user."""
+def delete_all_schedules(db: Connection, user_id: int) -> int:
+    """Delete all schedules belonging to one owner."""
 
-    cursor = db.execute(
-        """
-        DELETE FROM schedules
-        WHERE user_id = %s
-        """,
-        (user_id,),
-    )
-
+    lock_schedule_owner(db, user_id)
+    cursor = db.execute("DELETE FROM schedules WHERE user_id = %s", (user_id,))
     return cursor.rowcount
