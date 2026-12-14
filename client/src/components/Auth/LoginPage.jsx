@@ -1,12 +1,15 @@
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
 import AuthLayout from "./AuthLayout";
 import PasswordField from "./PasswordField";
+import { Feedback } from "../ui/Feedback";
+import { Button, ButtonLink, FormControl } from "../ui/Primitives";
+import { workspaceReturnPath } from "../../routes/workspacePaths";
 import { useAuth } from "../../context/AuthContext";
 
 const loginSchema = z.object({
@@ -24,6 +27,7 @@ const loginSchema = z.object({
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const { login, logoutStatus } = useAuth();
   const [submitError, setSubmitError] = useState("");
   const {
@@ -46,7 +50,7 @@ export default function LoginPage() {
         email: values.email,
         password: values.password,
       });
-      navigate("/dashboard", { replace: true });
+      navigate(workspaceReturnPath(state?.from), { replace: true });
     } catch (error) {
       setSubmitError(
         error.message || "Something went wrong. Please try again."
@@ -57,16 +61,17 @@ export default function LoginPage() {
   return (
     <AuthLayout
       title="Welcome back"
-      description="Sign in to continue organising your goals and getting things done."
+      description="Sign in to access your workspace."
       footer={
         <>
           Don't have an account?{" "}
-          <Link
+          <ButtonLink
             to="/register"
-            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
+            variant="ghost"
+            state={state}
           >
             Create an account
-          </Link>
+          </ButtonLink>
         </>
       }
     >
@@ -76,66 +81,26 @@ export default function LoginPage() {
         className="space-y-5"
       >
         {logoutStatus?.status === "pending" && (
-          <p role="status" className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-            You are signed out locally. Waiting for server revocation confirmation.
-          </p>
+          <Feedback>You are signed out locally. Waiting for server revocation confirmation.</Feedback>
         )}
-
         {logoutStatus?.status === "unconfirmed" && (
-          <p
-            role="alert"
-            className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800"
-          >
-            {logoutStatus.message}
-          </p>
+          <Feedback tone="warning">{logoutStatus.message}</Feedback>
         )}
-
         {logoutStatus?.status === "confirmed" && (
-          <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-            You are signed out and server revocation was confirmed.
-          </p>
+          <Feedback tone="success">You are signed out and server revocation was confirmed.</Feedback>
         )}
 
-        {submitError && (
-          <p
-            role="alert"
-            className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
-          >
-            {submitError}
-          </p>
-        )}
+        {submitError && <Feedback tone="error">{submitError}</Feedback>}
 
-        <div>
-          <label
-            htmlFor="login-email"
-            className="mb-2 block text-sm font-semibold text-ink"
-          >
-            Email address
-          </label>
-
-          <input
-            id="login-email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            aria-invalid={Boolean(errors.email)}
-            aria-describedby={
-              errors.email ? "login-email-error" : undefined
-            }
-            {...register("email")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo focus:ring-2 focus:ring-brand-100"
-          />
-
-          {errors.email && (
-            <p
-              id="login-email-error"
-              role="alert"
-              className="mt-2 text-xs font-medium text-red-700"
-            >
-              {errors.email.message}
-            </p>
-          )}
-        </div>
+        <FormControl
+          id="login-email"
+          label="Email address"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          error={errors.email?.message}
+          {...register("email")}
+        />
 
         <PasswordField
           id="login-password"
@@ -144,21 +109,17 @@ export default function LoginPage() {
         />
 
         <div className="flex justify-end">
-          <Link
+          <ButtonLink
             to="/forgot-password"
-            className="text-sm font-semibold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
+            variant="ghost"
           >
             Forgot password?
-          </Link>
+          </ButtonLink>
         </div>
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-xl bg-indigo px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
+        <Button type="submit" disabled={isSubmitting} className="w-full">
           {isSubmitting ? "Signing in..." : "Sign in"}
-        </button>
+        </Button>
       </form>
     </AuthLayout>
   );

@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Circle,
   Clock3,
-  Command,
   FileText,
   Menu,
   Sparkles,
@@ -20,6 +19,7 @@ import {
   X,
   Play,
 } from "lucide-react";
+import { BrandMark } from "../components/ui/Brand";
 
 const features = [
   {
@@ -117,9 +117,7 @@ function DashboardPreview() {
       <div className="relative overflow-hidden rounded-2xl border border-white bg-white p-4 shadow-2xl shadow-slate-900/10 sm:p-6">
         <div className="mb-6 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
-              <Command size={19} />
-            </div>
+            <BrandMark />
             <div>
               <p className="font-heading text-sm font-bold text-ink">
                 Make It Happen
@@ -242,9 +240,7 @@ export default function LandingPage() {
       <header className="sticky top-0 z-50 border-b border-slate-100 bg-white/90 backdrop-blur-xl">
         <nav className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8 lg:px-10">
           <a href="#" className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500 text-white">
-              <Command size={22} />
-            </div>
+            <BrandMark />
             <span className="font-heading text-xl font-extrabold tracking-tight">
               Make It <span className="text-indigo">Happen.</span>
             </span>
@@ -546,9 +542,7 @@ export default function LandingPage() {
       <footer className="border-t border-slate-100 px-5 py-8 sm:px-8 lg:px-10">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-5 sm:flex-row">
           <a href="#" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo text-white">
-              <Command size={17} />
-            </div>
+            <BrandMark />
             <span className="font-heading font-bold">
               Make It <span className="text-indigo">Happen.</span>
             </span>

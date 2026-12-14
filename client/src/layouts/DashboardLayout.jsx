@@ -1,72 +1,84 @@
-
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-
-
-import DashboardHeader from "../components/dashboard/DashboardHeader";
-import TaskManagement from "../components/tasks/TaskManagement";
-import CapturePage from "../pages/CapturePage";
+import { useEffect, useRef } from "react";
+import { CalendarDays, Inbox, ListTodo, Sun } from "lucide-react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import Brand from "../components/ui/Brand";
 import { useAuth } from "../context/AuthContext";
 
-export default function DashboardLayout({ children}) {
-  
-  const [activeSection, setActiveSection] = useState("Planner");
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
+const destinations = [
+  { to: "/today", label: "Today", icon: Sun },
+  { to: "/tasks", label: "My Tasks", icon: ListTodo },
+  { to: "/capture", label: "Capture", icon: Inbox },
+  { to: "/calendar", label: "Calendar", icon: CalendarDays },
+];
 
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+function PrimaryNavigation({ className }) {
+  return (
+    <nav aria-label="Primary navigation" className={className}>
+      {destinations.map(({ to, label, icon: Icon }) => (
+        <NavLink key={to} to={to} className="app-nav-link">
+          <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+          {label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
 
-  function handleLogout() {
-    logout();
-    navigate("/login", { replace: true });
-  }
-
-  function handleNavigation(section) {
-    setActiveSection(section);
-    setIsMobileOpen(false);
-  }
-
-  function renderWorkspace() {
-    switch (activeSection) {
-      case "Planner":
-        return children;
-
-      case "My Tasks":
-        return <TaskManagement />;
-        case "Capture":
-          return <CapturePage />;
-
-      default:
-        return (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6">
-            <h1 className="text-xl font-bold text-slate-900">
-              {activeSection}
-            </h1>
-            <p className="mt-2 text-sm text-slate-500">
-              We're building this part of your workspace next.
-            </p>
-          </section>
-        );
-    }
-  }
+function AccountLink({ user, compact = false }) {
+  const accountLabel = user?.name || user?.email || "Account";
+  const initial = Array.from(accountLabel.trim())[0]?.toUpperCase() || "A";
 
   return (
-    <div className="min-h-screen bg-page">
-      
-      <div className=" min-h-screen bg-page">
-        <DashboardHeader
-          user={user}
-          onMenuClick={() => setIsMobileOpen(true)}
-        />
+    <NavLink
+      to="/settings"
+      aria-label="Account settings"
+      className={`app-account-link ui-button ui-button--ghost ${compact ? "ui-icon-button" : "w-full justify-start overflow-hidden px-2 text-left"}`}
+    >
+      <span className="app-avatar" aria-hidden="true">{initial}</span>
+      {!compact && (
+        <span className="min-w-0">
+          <span className="block truncate text-ink">{accountLabel}</span>
+          <span className="block text-xs font-medium text-primary">Account settings</span>
+        </span>
+      )}
+    </NavLink>
+  );
+}
 
-      <main
-  id="main-content"
-  tabIndex="-1"
-  className="h-[calc(100dvh-64px)] min-h-0 min-w-0 p-2 sm:p-3 lg:p-4"
->
-  {renderWorkspace()}
-</main>
-      </div>
+export default function DashboardLayout() {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const mainRef = useRef(null);
+  const previousPath = useRef(pathname);
+
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    mainRef.current?.focus();
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  }, [pathname]);
+
+  return (
+    <div className="app-frame">
+      <a href="#main-content" className="app-skip ui-button ui-button--primary">Skip to content</a>
+      <aside className="app-sidebar">
+        <Brand to="/today" />
+        <PrimaryNavigation className="grid gap-1" />
+        <div className="mt-auto border-t border-line pt-3">
+          <AccountLink user={user} />
+        </div>
+      </aside>
+
+      <header className="app-mobile-header">
+        <Brand to="/today" />
+        <AccountLink user={user} compact />
+      </header>
+
+      <main id="main-content" tabIndex={-1} ref={mainRef} className="app-main">
+        <Outlet />
+      </main>
+
+      <PrimaryNavigation className="app-bottom-nav" />
     </div>
   );
 }

@@ -157,22 +157,13 @@ export default function TasksPanel() {
     const requestSession = session;
     if (!isSessionCurrent(requestSession)) return;
 
-    try {
-      if (editingTask) {
-        await updateTask(editingTask.id, values);
-        if (!isSessionCurrent(requestSession)) return;
-      } else {
-        await addTask(values);
-        if (!isSessionCurrent(requestSession)) return;
-      }
-
-      setIsModalOpen(false);
-      setEditingTask(null);
-    } catch (error) {
-      if (isSessionCurrent(requestSession)) {
-        window.alert(error.message || "Unable to save this task.");
-      }
+    if (editingTask) {
+      await updateTask(editingTask.id, values);
+    } else {
+      await addTask(values);
     }
+
+    if (isSessionCurrent(requestSession)) handleCloseModal();
   }
 
   function handleCloseModal() {
@@ -895,7 +886,7 @@ export default function TasksPanel() {
       ) : (
         /* CAPTURE PANEL */
         <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50">
-          <CapturePage />
+          <CapturePage embedded />
         </div>
       )}
 
