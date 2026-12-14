@@ -649,24 +649,26 @@ The frontend handoff is prepared above. Local checkpoint and master-integration
 commits were authorized for the correction exercise. GitHub issue updates,
 notifications, pushes and PR creation remain outside this exercise.
 
-## AI image extraction (issue #10)
+## AI file extraction (issues #10 and #20)
 
 `POST /api/captures/extract-file` takes `multipart/form-data` with a `file` and
 a `timezone` such as `Africa/Lagos`. Send the same bearer session used by
-`POST /api/captures/extract`. The endpoint supports single-frame JPEG and PNG
-images up to **5,000,000 bytes** and **16,000,000 decoded pixels** (width × height).
-The backend checks the decoded format and dimensions. It allows 16 KiB beyond
-the file limit for multipart overhead. Requests use the per-user text extraction
-allowance, including authenticated requests rejected during image validation.
+`POST /api/captures/extract`. The endpoint accepts single-frame JPEG and PNG
+images up to **16,000,000 decoded pixels** (width × height) and unencrypted
+text-layer PDFs up to **10 pages** and **10,000 extracted characters**, including
+page separators. All files share the **5,000,000-byte** limit, with 16 KiB beyond
+that for multipart overhead. The backend checks file bytes. Requests use the
+per-user text extraction allowance, including authenticated requests rejected
+during file validation.
 
 The response is the text extraction envelope with up to five editable drafts.
 Dates are local `YYYY-MM-DD` values or `null`. The backend supplies the current
 reference date in the submitted timezone for relative dates. A successful image
-with no actionable responsibilities returns HTTP 200 with
+or PDF with no actionable responsibilities returns HTTP 200 with
 `{"drafts":[],"warnings":[]}`, or with a warning when the image is unreadable.
 Reviewable results and their warnings are transient.
 
-### Frontend handoff for issue #16
+### Frontend handoff for issues #16 and #21
 
 ```js
 const form = new FormData();
@@ -685,7 +687,8 @@ const result = await response.json();
 Let the browser generate the multipart `Content-Type` and boundary. The common
 API wrapper should preserve bearer authentication and leave its JSON header
 and serializer off for `FormData`. The [#16 issue](https://github.com/famzyjr/make-it-happen/issues/16)
-tracks the upload and review experience.
+tracks image upload and review. [Issue #21](https://github.com/famzyjr/make-it-happen/issues/21)
+tracks PDF selection and recovery using the same form and draft response.
 
 Example HTTP 200 response
 
@@ -703,7 +706,7 @@ Example HTTP 200 response
 }
 ```
 
-Image extraction errors use a safe `{"detail":"…","code":"…"}` envelope. Use the
+File extraction errors use a safe `{"detail":"…","code":"…"}` envelope. Use the
 status as a fallback for infrastructure responses without an application code.
 
 | HTTP | Code | Frontend handling |
@@ -711,14 +714,19 @@ status as a fallback for infrastructure responses without an application code.
 | 401 | `invalid_session` | Keep the file selection and ask the user to sign in again. The response includes `WWW-Authenticate: Bearer`. |
 | 413 | `capture_file_too_large` | Ask for a file of 5 MB or less. |
 | 413 | `capture_image_too_large` | Ask for an image of 16 megapixels or less. |
-| 415 | `capture_unsupported_image` | Ask for a single-frame JPEG or PNG. |
+| 413 | `capture_pdf_page_limit`, `capture_pdf_text_limit` | Ask for a smaller PDF or offer to paste the relevant excerpt. |
+| 415 | `capture_unsupported_image` | Ask for a single-frame JPEG, PNG or text-layer PDF. |
+| 415 | `capture_pdf_encrypted`, `capture_pdf_no_text`, `capture_pdf_unsupported` | Offer paste or a supported unencrypted PDF with readable text. |
 | 422 | `capture_invalid_multipart` | Check the field names and browser-generated boundary. |
 | 422 | `capture_invalid_timezone` | Use a valid IANA timezone. |
 | 422 | `capture_invalid_image` | Ask the user to select a complete, readable copy. |
+| 422 | `capture_pdf_invalid`, `capture_pdf_resource_limit` | Offer paste or a complete, simpler copy of the PDF. |
 | 429 | `ai_usage_limit` | Keep the selection and wait for the `Retry-After` interval before retrying. |
 | 502 | `ai_invalid_output`, `ai_refused` | Offer manual entry or let the user retry with a clearer image. |
 | 503 | `ai_not_configured`, `ai_unavailable`, `ai_upstream_quota` | Offer manual entry. For temporary failures allow a user-initiated retry later. |
+| 503 | `capture_pdf_unavailable` | Offer paste or a user-initiated retry later. |
 | 504 | `ai_timeout` | Preserve the selection and offer a user-initiated retry or manual entry. |
+| 504 | `capture_pdf_timeout` | Offer paste or a simpler PDF. |
 
 During upload and extraction, show a loading state and prevent duplicate
 submission. Use `AbortController` on cancel or replacement and ignore any stale
@@ -745,10 +753,30 @@ metadata. PNG stays lossless at full resolution where it fits the inline budget.
 JPEG uses quality 92 with full chroma resolution. Large re-encodes are reduced
 in dimensions only if needed to fit the 14 MB inline-image cap.
 
-Up to two uploads can be parsed or normalized simultaneously. Pillow runs off
+PDF text is extracted by pypdf in a one-document Linux child process over
+bounded pipes. Each worker has a 192 MiB address-space limit and a ten-second
+wall deadline. After startup, it gets a two-second CPU budget rounded up to
+the kernel's whole-second limit and one extra CPU second before a hard kill.
+pypdf caps compressed-stream output at 8,000,000 bytes per supported decoder
+and applies separate stream-work limits. A seccomp allowlist blocks filesystem
+opens, networking and process creation before the worker reads the document.
+PDF extraction requires Linux with `libseccomp.so.2` (`libseccomp2` on Debian)
+and a runtime that allows attaching the filter. If isolation cannot be
+established, PDF extraction returns `capture_pdf_unavailable`.
+
+Page boundaries are kept as blank lines. In mixed documents, blank or scanned
+pages contribute their boundaries and the PDF must contain readable text on at
+least one page. PDFs without readable text, encrypted PDFs and unsupported
+features receive paste guidance. OCR, Word extraction and Excel extraction are deferred.
+The shared text extraction service receives the extracted text as untrusted
+source material. It sends the text to the configured AI provider.
+
+Up to two uploads can be parsed or normalized simultaneously. Two PDF worker
+slots per API process remain charged until the children exit. A client
+disconnect during PDF parsing or a parser timeout terminates the child. Pillow runs off
 the API event loop and keeps its slot until decoding finishes, even if the
 awaiting task is cancelled. The existing two Gemini worker slots are separate and
-shared by text and image. Stdin carries a size-bounded JSON header followed by
+shared by text, PDF and image. Stdin carries a size-bounded JSON header followed by
 exact-length binary image bytes, with pipe backpressure between chunks. Only
 the SDK's outbound request base64-encodes the image. The worker sends a native
 inline image part with the shared structured-output configuration and closes
@@ -757,11 +785,72 @@ running worker and retains its slot until reaping. The configured model,
 single-attempt policy, and provider error translation apply to either endpoint.
 [Gemini inline image input](https://ai.google.dev/gemini-api/docs/generate-content/image-understanding)
 
-Upload bytes and generated drafts are transient. Automated persistence checks
+Upload bytes, extracted text and generated drafts are transient. Automated persistence checks
 use the production PostgreSQL schema and verify that task, subtask, user and session
 records are unchanged during valid-session success and failure scenarios, with
 no transaction open while the provider runs. Existing expired-session cleanup
 continues during authentication.
+
+### PDF runtime verification
+
+Render is configured for Python 3.12.8 on its Debian Bookworm native runtime.
+Debian's APT package depends on `libseccomp2`, which provides `libseccomp.so.2`.
+The library and filter load have been verified on a matching local Bookworm
+runtime. Render's Free web services have no shell or SSH access, so the
+running service's library and filter permissions still need confirmation.
+[Render native runtimes](https://render.com/docs/native-runtimes),
+[Render shell access](https://render.com/docs/ssh),
+[Debian APT dependencies](https://packages.debian.org/bookworm/apt)
+
+When runtime access is available, this check loads the library and attaches
+the same filter as the PDF worker without using any document, database or
+provider. Run it from `server_api` with the service's Python environment.
+
+```sh
+python -B -c 'from app.ai.pdf_worker import confine_worker; confine_worker(); print("PDF isolation available")'
+```
+
+If the library is missing, the minimum change is to provide Debian's
+`libseccomp2` package in the runtime. If the library loads and the filter
+cannot be attached, check with Render before changing the runtime.
+On macOS the application can start and extract text and images. PDF uploads
+return HTTP 503 with `capture_pdf_unavailable` and paste guidance.
+
+#### Run the PDF tests from macOS
+
+Start Docker Desktop and run these commands from the repository root. The
+image uses Python 3.12.8 and PostgreSQL 15 on Bookworm. The test container
+has networking disabled, and the existing verification runner creates and
+removes its own PostgreSQL cluster using a private Unix socket.
+
+```sh
+build_dir=$(mktemp -d)
+cp server_api/requirements.txt server_api/requirements-dev.txt "$build_dir/"
+cat > "$build_dir/Dockerfile" <<'EOF'
+FROM python:3.12.8-slim-bookworm AS python
+FROM postgres:15-bookworm
+COPY --from=python /usr/local/bin/ /usr/local/bin/
+COPY --from=python /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+COPY --from=python /usr/local/lib/python3.12/ /usr/local/lib/python3.12/
+COPY requirements*.txt /tmp/pdf-verification/
+RUN apt-get update && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
+RUN ldconfig && dpkg-query -W libseccomp2 \
+    && python -m pip install --no-cache-dir -r /tmp/pdf-verification/requirements-dev.txt \
+    && python -m pip check
+USER postgres
+EOF
+docker build -t mih-pdf-verification "$build_dir"
+
+COPYFILE_DISABLE=1 tar -C server_api --no-xattrs --exclude '__pycache__' \
+  --exclude '._*' -cf - app scripts tests pytest.ini |
+  docker run --rm -i --network none --entrypoint sh mih-pdf-verification -ec '
+    cd "$(mktemp -d)"
+    tar --exclude="._*" -xf -
+    env -i PATH="$PATH" LANG=C python -B scripts/verify_postgres.py pytest -- \
+      -q tests/test_pdf_extraction.py
+  '
+```
 
 ### Controlled live verification for images
 

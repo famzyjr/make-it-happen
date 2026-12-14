@@ -5,10 +5,10 @@ from struct import error as StructError
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .capture_limits import MAX_UPLOAD_BYTES
 from .errors import AIError
 from .worker_input import MAX_INLINE_IMAGE_BYTES, ImagePart
 
-MAX_UPLOAD_BYTES = 5_000_000
 MAX_IMAGE_PIXELS = 16_000_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_END = bytes.fromhex("00000000 49454e44 ae426082")
