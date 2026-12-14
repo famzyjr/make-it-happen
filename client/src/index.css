@@ -1,52 +1,46 @@
-
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-
 @import "tailwindcss";
+@import "./foundation.css";
 
 @theme {
-  --font-sans: "DM Sans", sans-serif;
-  --font-heading: "Plus Jakarta Sans", sans-serif;
+  --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-heading: var(--font-sans);
 
-  --color-brand-50: #effaf6;
-  --color-brand-100: #d9f2e8;
-  --color-brand-500: #269b7c;
-  --color-indigo: #168568;
-  --color-brand-700: #116b55;
+  --color-primary: #176b50;
+  --color-accent: #16805c;
+  --color-soft-green: #e5f3ec;
+  --color-page: #f8faf9;
+  --color-surface: #ffffff;
+  --color-ink: #17251f;
+  --color-muted: #64748b;
+  --color-error: #dc2626;
+  --color-warning: #b45309;
+  --color-info: #2563eb;
+  --color-line: #dce6e0;
+  --color-control-line: #81978a;
 
-  --color-ink: #172b32;
-  --color-muted: #77838a;
-  --color-page: #f5f7f6;
+  /* Compatibility for existing workspace components. */
+  --color-brand-50: #f0f7f3;
+  --color-brand-100: #e5f3ec;
+  --color-brand-500: #176b50;
+  --color-brand-600: #176b50;
+  --color-brand-700: #11533e;
+  --color-indigo: #176b50;
 }
 
 :root {
-  font-family: "DM Sans", sans-serif;
-  color: #172b32;
-  background: #f5f7f6;
+  color-scheme: light;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-page);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
-* {
-  box-sizing: border-box;
+body { min-height: 100vh; }
+button:not(:disabled) { cursor: pointer; }
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
 }
-
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-}
-
-button, input, textarea, select {
-  font: inherit;
-}
-
-button {
-  cursor: pointer;
-}
-
-::selection {
-  background: #d9f2e8;
-  color: #116b55;
-}
+::selection { background: var(--color-soft-green); color: var(--color-primary); }

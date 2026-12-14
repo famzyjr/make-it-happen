@@ -1,94 +1,56 @@
-
 import { Check, Clock3, Pencil, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Badge, Button, Card } from "../ui/Primitives";
 
-const priorityStyles = {
-  High: "bg-red-50 text-red-700",
-  Medium: "bg-amber-50 text-amber-700",
-  Low: "bg-green-50 text-green-700",
-};
+const priorityTones = { High: "error", Medium: "warning", Low: "success" };
 
-export default function TaskCard({
-  task,
-  onToggle,
-  onEdit,
-  onDelete,
-}) {
+export default function TaskCard({ task, onToggle, onEdit, onDelete }) {
   const isCompleted = task.status === "Completed";
 
   return (
-    <article className="flex flex-col gap-4 rounded-2xl border border-gray-100 bg-white p-4 transition hover:border-brand-600100 sm:flex-row sm:items-center sm:justify-between motion-reduce:transition-none">
-      <div className="flex min-w-0 items-start gap-3">
-        <button
-          type="button"
-          onClick={() => onToggle(task.id)}
-          aria-label={
-            isCompleted
-              ? `Mark ${task.title} as pending`
-              : `Mark ${task.title} as completed`
-          }
-          aria-pressed={isCompleted}
-          className={`mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600600 ${
-            isCompleted
-              ? " bg-brand-500 text-white"
-              : "border-gray-300 text-transparent hover:border-indigo"
-          }`}
-        >
-          {isCompleted && <Check size={14} aria-hidden="true" />}
-        </button>
+    <Card as="article" className="flex flex-wrap items-start gap-2 p-3 sm:items-center sm:gap-3 sm:p-4">
+      <Button
+        variant="ghost"
+        className="ui-icon-button"
+        onClick={() => onToggle(task.id)}
+        aria-label={`Mark ${task.title} as ${isCompleted ? "pending" : "completed"}`}
+        aria-pressed={isCompleted}
+      >
+        <span aria-hidden="true" className={`grid size-5 place-items-center rounded-full border ${isCompleted ? "border-primary bg-primary text-white" : "border-control-line"}`}>
+          {isCompleted && <Check size={13} strokeWidth={3} />}
+        </span>
+      </Button>
 
-        <div className="min-w-0">
-          <h3
-            className={`break-words font-semibold ${
-              isCompleted ? "text-gray-400 line-through" : "text-gray-900"
-            }`}
+      <div className="min-w-0 flex-1">
+        <h2 className="font-semibold">
+          <Link
+            to={`/tasks/${encodeURIComponent(task.id)}`}
+            className={`inline-flex min-h-11 items-center wrap-anywhere hover:underline ${isCompleted ? "text-muted line-through" : "text-ink"}`}
           >
             {task.title}
-          </h3>
-
-          {task.description && (
-            <p className="mt-1 line-clamp-2 text-sm text-gray-500">
-              {task.description}
-            </p>
+          </Link>
+        </h2>
+        {task.description && <p className="line-clamp-2 text-sm wrap-anywhere text-muted">{task.description}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Badge>{task.category}</Badge>
+          <Badge tone={priorityTones[task.priority]}>{task.priority} priority</Badge>
+          {task.dueDate && (
+            <span className="flex items-center gap-1 text-xs text-muted">
+              <Clock3 size={14} aria-hidden="true" />
+              <time dateTime={task.dueDate}>{task.dueDate}</time>
+            </span>
           )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full bg-gray-100 px-3 py-1 text-gray-600">
-              {task.category}
-            </span>
-
-            <span className={`rounded-full px-3 py-1 ${priorityStyles[task.priority]}`}>
-              {task.priority} priority
-            </span>
-
-            {task.dueDate && (
-              <span className="flex items-center gap-1 text-gray-500">
-                <Clock3 size={13} aria-hidden="true" />
-                {task.dueDate}
-              </span>
-            )}
-          </div>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-        <button
-          type="button"
-          onClick={() => onEdit(task)}
-          aria-label={`Edit ${task.title}`}
-          className="rounded-lg p-2 text-gray-500 hover:bg-brand-60050 hover:text-indigo focus-visible:outline-2 focus-visible:outline-indigo"
-        >
+      <div className="ml-auto flex shrink-0 gap-1">
+        <Button variant="ghost" className="ui-icon-button" aria-label={`Edit ${task.title}`} onClick={() => onEdit(task)}>
           <Pencil size={17} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onDelete(task.id)}
-          aria-label={`Delete ${task.title}`}
-          className="rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-red-600"
-        >
+        </Button>
+        <Button variant="ghost" className="ui-icon-button text-error" aria-label={`Delete ${task.title}`} onClick={() => onDelete(task)}>
           <Trash2 size={17} aria-hidden="true" />
-        </button>
+        </Button>
       </div>
-    </article>
+    </Card>
   );
 }

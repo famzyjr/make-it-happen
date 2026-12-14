@@ -1,12 +1,15 @@
 
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
 import AuthLayout from "./AuthLayout";
 import PasswordField from "./PasswordField";
+import { Feedback } from "../ui/Feedback";
+import { Button, ButtonLink, FormControl } from "../ui/Primitives";
+import { workspaceReturnPath } from "../../routes/workspacePaths";
 import { useAuth } from "../../context/AuthContext";
 
 const registerSchema = z
@@ -43,6 +46,7 @@ const registerSchema = z
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const { register: createAccount } = useAuth();
   const [submitError, setSubmitError] = useState("");
 
@@ -70,7 +74,7 @@ export default function RegisterPage() {
         password: values.password,
       });
 
-      navigate("/dashboard", { replace: true });
+      navigate(workspaceReturnPath(state?.from), { replace: true });
     } catch (error) {
       setSubmitError(
         error.message || "Something went wrong. Please try again."
@@ -85,12 +89,13 @@ export default function RegisterPage() {
       footer={
         <>
           Already have an account?{" "}
-          <Link
+          <ButtonLink
             to="/login"
-            className="font-bold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo"
+            variant="ghost"
+            state={state}
           >
             Sign in
-          </Link>
+          </ButtonLink>
         </>
       }
     >
@@ -99,70 +104,24 @@ export default function RegisterPage() {
         noValidate
         className="space-y-5"
       >
-        {submitError && (
-          <p
-            role="alert"
-            className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
-          >
-            {submitError}
-          </p>
-        )}
+        {submitError && <Feedback tone="error">{submitError}</Feedback>}
 
-        <div>
-          <label
-            htmlFor="register-name"
-            className="mb-2 block text-sm font-semibold text-ink"
-          >
-            Full name
-          </label>
-
-          <input
-            id="register-name"
-            type="text"
-            autoComplete="name"
-            placeholder="Enter your full name"
-            aria-invalid={Boolean(errors.name)}
-            aria-describedby={
-              errors.name ? "register-name-error" : undefined
-            }
-            {...register("name")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo focus:ring-2 focus:ring-brand-100"
-          />
-
-          {errors.name && (
-            <p id="register-name-error" role="alert" className="mt-2 text-xs font-medium text-red-700">
-              {errors.name.message}
-            </p>
-          )}
-        </div>
-
-        <div>
-          <label
-            htmlFor="register-email"
-            className="mb-2 block text-sm font-semibold text-ink"
-          >
-            Email address
-          </label>
-
-          <input
-            id="register-email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            aria-invalid={Boolean(errors.email)}
-            aria-describedby={
-              errors.email ? "register-email-error" : undefined
-            }
-            {...register("email")}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-indigo focus:ring-2 focus:ring-brand-100"
-          />
-
-          {errors.email && (
-            <p id="register-email-error" role="alert" className="mt-2 text-xs font-medium text-red-700">
-              {errors.email.message}
-            </p>
-          )}
-        </div>
+        <FormControl
+          id="register-name"
+          label="Full name"
+          autoComplete="name"
+          error={errors.name?.message}
+          {...register("name")}
+        />
+        <FormControl
+          id="register-email"
+          label="Email address"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          error={errors.email?.message}
+          {...register("email")}
+        />
 
         <PasswordField
           id="register-password"
@@ -184,13 +143,9 @@ export default function RegisterPage() {
           Use at least 8 characters, including an uppercase letter and a number.
         </p>
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-xl bg-indigo px-5 py-3.5 text-sm font-bold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
+        <Button type="submit" disabled={isSubmitting} className="w-full">
           {isSubmitting ? "Creating account..." : "Create account"}
-        </button>
+        </Button>
       </form>
     </AuthLayout>
   );

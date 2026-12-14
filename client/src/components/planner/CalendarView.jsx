@@ -196,26 +196,26 @@ export default function CalendarView({
         {/* CALENDAR CONTROLS */}
         <div className="flex flex-wrap items-center justify-between gap-3">
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setCurrentDate(new Date())}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+              className="min-h-11 min-w-11 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
             >
               Today
             </button>
 
-            <div className="flex items-center rounded-lg border border-slate-200 p-1">
+            <div className="flex min-w-0 items-center rounded-lg border border-slate-200 p-1">
               <button
                 type="button"
                 onClick={() => navigateDate(-1)}
                 aria-label="Previous date range"
-                className="rounded-md p-1.5 text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
+                className="grid size-11 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
               >
                 <ChevronLeft size={17} aria-hidden="true" />
               </button>
 
-              <span className="min-w-32 px-2 text-center text-xs font-semibold text-slate-800">
+              <span className="min-w-0 px-2 text-center text-xs sm:min-w-32 font-semibold text-slate-800">
                 {dateLabel}
               </span>
 
@@ -223,7 +223,7 @@ export default function CalendarView({
                 type="button"
                 onClick={() => navigateDate(1)}
                 aria-label="Next date range"
-                className="rounded-md p-1.5 text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
+                className="grid size-11 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
               >
                 <ChevronRight size={17} aria-hidden="true" />
               </button>
@@ -237,7 +237,7 @@ export default function CalendarView({
                 type="button"
                 onClick={() => setActiveView(view)}
                 aria-pressed={activeView === view}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
+                className={`min-h-11 min-w-11 rounded-md px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
                   activeView === view
                     ? "bg-emerald-700 text-white"
                     : "text-slate-600 hover:bg-emerald-50"

@@ -2,6 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
 import SessionBoundary from "../context/SessionBoundary";
+import { ErrorState, LoadingState } from "../components/ui/Feedback";
 
 export default function ProtectedRoute() {
   const {
@@ -13,28 +14,17 @@ export default function ProtectedRoute() {
   } = useAuth();
   const location = useLocation();
 
-  if (isLoading) {
+  if (isLoading || authStatus === "validation-error") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-page text-sm font-medium text-muted">
-        Checking your session...
-      </div>
-    );
-  }
-
-  if (authStatus === "validation-error") {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-page px-6 text-center">
-        <p className="text-sm font-medium text-muted" role="alert">
-          {validationError || "Your session could not be verified."}
-        </p>
-        <button
-          type="button"
-          onClick={() => void retrySession()}
-          className="rounded-lg bg-indigo px-4 py-2 text-sm font-semibold text-white"
-        >
-          Retry session check
-        </button>
-      </div>
+      <main className="grid min-h-dvh place-items-center px-4">
+        {isLoading ? (
+          <LoadingState>Checking your session...</LoadingState>
+        ) : (
+          <ErrorState onRetry={() => void retrySession()} retryLabel="Retry session check">
+            {validationError || "Your session could not be verified."}
+          </ErrorState>
+        )}
+      </main>
     );
   }
 

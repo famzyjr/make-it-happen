@@ -2,7 +2,7 @@
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 
 const authService = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -33,12 +33,18 @@ import App from "../App";
 import { AuthProvider } from "../context/AuthContext";
 import { TOKEN_KEY } from "../services/api";
 
+function CurrentPath() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Current URL">{pathname}{search}</output>;
+}
+
 function renderApp(path) {
   return render(
     <StrictMode>
       <MemoryRouter initialEntries={[path]}>
         <AuthProvider>
           <App />
+          <CurrentPath />
         </AuthProvider>
       </MemoryRouter>
     </StrictMode>
@@ -126,5 +132,92 @@ describe("protected Capture integrations", () => {
     await waitFor(() => expect(taskService.createTask).toHaveBeenCalledOnce());
     expect(taskService.createTask.mock.calls[0][1].token).toBe("token-A");
     expect(screen.queryByText("Tab capture")).toBeNull();
+  });
+});
+
+describe("frontend foundation routes", () => {
+  it("defaults to Today after sign-in", async () => {
+    renderApp("/login");
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Password1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+    expect(screen.getByLabelText("Current URL").textContent).toBe("/today");
+  });
+
+  it("defaults to Today after registration", async () => {
+    renderApp("/register");
+    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Account A" } });
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password", { exact: true }), { target: { value: "Password1" } });
+    fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "Password1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+  });
+
+  it("protects a task deep link and restores it after sign-in", async () => {
+    taskService.getTasks.mockResolvedValue([{
+      id: "account-task", title: "Review the slides", status: "Pending", category: "Work", priority: "Medium",
+    }]);
+    renderApp("/tasks/account-task?from=bookmark");
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
+    expect(taskService.getTasks).not.toHaveBeenCalled();
+    expect(scheduleService.getSchedules).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Password1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Review the slides" })).toBeTruthy();
+    expect(screen.getByLabelText("Current URL").textContent).toBe("/tasks/account-task?from=bookmark");
+    for (const link of screen.getAllByRole("link", { name: "My Tasks" })) {
+      expect(link.getAttribute("aria-current")).toBe("page");
+    }
+  });
+
+  it("uses equivalent route-based navigation in both shell layouts", async () => {
+    localStorage.setItem(TOKEN_KEY, "token-A");
+    renderApp("/");
+    expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+
+    const navigation = screen.getAllByRole("navigation", { name: "Primary navigation" });
+    expect(navigation).toHaveLength(2);
+    for (const group of navigation) {
+      expect([...group.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
+        "/today", "/tasks", "/capture", "/calendar",
+      ]);
+    }
+
+    fireEvent.click(navigation[1].querySelector('a[href="/capture"]'));
+    expect(await screen.findByRole("heading", { name: "Capture", exact: true })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(navigation[0].querySelector('a[href="/capture"]').getAttribute("aria-current")).toBe("page");
+  });
+
+  it("redirects the protected legacy dashboard URL to the working calendar", async () => {
+    localStorage.setItem(TOKEN_KEY, "token-A");
+    renderApp("/dashboard");
+    expect(await screen.findByRole("heading", { name: "Calendar", exact: true, level: 1 })).toBeTruthy();
+    expect(screen.getByLabelText("Current URL").textContent).toBe("/calendar");
+    expect(screen.getByRole("navigation", { name: "Planner tools" })).toBeTruthy();
+  });
+
+  it("signs out locally from account settings before remote confirmation", async () => {
+    authService.logoutUser.mockImplementationOnce(() => new Promise(() => {}));
+    localStorage.setItem(TOKEN_KEY, "token-A");
+    renderApp("/today");
+    const [account] = await screen.findAllByRole("link", { name: "Account settings" });
+    fireEvent.click(account);
+    expect(await screen.findByText("a@example.test")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
+    expect(screen.getByRole("status", { name: "" }).textContent).toMatch(/signed out locally/);
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(authService.logoutUser).toHaveBeenCalledWith("token-A");
   });
 });
