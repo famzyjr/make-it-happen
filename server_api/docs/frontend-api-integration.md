@@ -1,15 +1,15 @@
 # Frontend API integration guide
 
 The API prefix defaults to `/api` and may be configured by the deployment.
-Task, capture, and Do-Next endpoints below require
+Task, capture, Do-Next, and calendar endpoints below require
 `Authorization: Bearer <access_token>`. Obtain a token from
 `/api/auth/login` or `/api/auth/register`; refresh the session by asking the
 user to sign in again after a `401`.
 
 ## Recommended journey
 
-1. **Capture** text or an image. Keep the returned drafts in frontend state;
-   capture does not create database records.
+1. **Capture** text, an image, or a supported PDF. Keep returned drafts in
+   frontend state; capture does not create database records.
 2. **Understand** an unsaved draft with `POST /api/tasks/breakdown`. For an
    existing task, first load it, then send its title, description, due date,
    and current subtask titles to the same endpoint.
@@ -51,16 +51,17 @@ user to sign in again after a `401`.
 rejected. `timezone` must be a valid IANA timezone. The response has at most
 five drafts; an empty `drafts` array is a valid no-action result.
 
-### Image
+### Image and PDF
 
 `POST /api/captures/extract-file` with `multipart/form-data` fields `file` and
-`timezone`. Accepts one single-frame JPEG or PNG, up to 5,000,000 bytes
-(5 MB, decimal) and 16,000,000 pixels.
+`timezone`. Accepts one single-frame JPEG or PNG (up to 5,000,000 bytes / 5 MB
+decimal and 16,000,000 decoded pixels), or one unencrypted text-layer PDF (up
+to 5,000,000 bytes, 10 pages, and 10,000 extracted characters). Scanned PDFs
+without a readable text layer are not OCRed; ask the user to paste the text.
 Use the browser's `FormData`; do not set the multipart `Content-Type` header
 manually, so the browser can add its boundary.
-PDF upload is not part of the currently merged API contract.
 
-Image and text capture return the same draft shape. Nothing is persisted,
+Image, PDF, and text capture return the same draft shape. Nothing is persisted,
 including on provider errors. Discarding a draft therefore requires no API
 call; remove it from frontend state. Preserve each draft's `warnings` for
 review.
@@ -232,7 +233,7 @@ marked `completed`. This endpoint is read-only and does not call AI.
 | `401` | Missing, expired, revoked, or invalid bearer session. Sign in again; do not retry unchanged. |
 | `404` | Task/subtask is missing or not owned by this account. Refresh the account's task list. Foreign and missing records intentionally share the same response. |
 | `409` | Subtask capacity exceeded; append made no changes. Refresh the task and let the user revise the selection. |
-| `413`, `415` | Image too large or unsupported. Choose a JPEG/PNG within the stated limits. |
+| `413`, `415` | Upload too large, unsupported, encrypted, over PDF limits, or lacks a readable PDF text layer. Choose a supported JPEG/PNG or unencrypted text-layer PDF within the stated limits. |
 | `422` | Invalid request (including date, timezone, title, estimate, or body shape). Show a safe field-level message and preserve the user's edits. |
 | `429` | AI suggestion quota reached. Respect the `Retry-After` header and keep the draft available. |
 | `502` | AI output was unusable or refused. Keep the input and allow retry or manual entry. |
@@ -245,26 +246,79 @@ limits include `Retry-After` when applicable. Because create requests do not
 accept an idempotency key, reconcile an uncertain create by refreshing
 `GET /api/tasks` before retrying.
 
+## Calendar blocks and linked tasks
+
+Calendar blocks use the existing `/api/schedules` API and are scoped to the
+current account:
+
+- `GET /api/schedules` lists blocks; `POST /api/schedules` creates a block;
+  `POST /api/schedules/batch` atomically approves 1–50 blocks.
+- `GET /api/schedules/{schedule_id}` reads a block; `PATCH` updates supplied
+  fields, including date/time rescheduling; `DELETE` removes one block. The
+  collection `DELETE /api/schedules` clears the account's blocks.
+- Every block response includes nullable `task_id`. Create/batch items may omit
+  it for a standalone block or provide an explicit task UUID. On PATCH, omit
+  `task_id` to preserve the link, provide a task UUID to link/change it, or
+  provide `null` to unlink.
+- Missing and foreign-owned task IDs share the safe `422` response
+  `{"detail":"Task reference is invalid.","code":"invalid_task_reference","errors":[]}`.
+  Do not probe or reveal foreign task details.
+- Multiple blocks may reference one task. The API and database enforce
+  same-owner links. AI-generated titles do not imply links; only an explicit
+  user-selected task ID may be included in an approved batch.
+
+New or changed intervals use half-open `[start_time, end_time)` overlap checks;
+adjacent blocks are allowed. `409 schedule_conflict` means no requested create
+or batch item was saved. Historical overlapping intervals remain intact, and
+non-time edits do not reject them. After a `409`, retain the proposal for user
+review. After an ambiguous network failure, reload `GET /api/schedules` before
+deciding whether to resubmit; do not automatically retry POST requests.
+
+Reschedule an existing block with PATCH and retain its `task_id` unless the user
+changes the association. Task completion and reopening preserve linked blocks.
+Deleting a task atomically sets `task_id` to `null` on its blocks and deletes
+the task; each block's saved title, date, interval, category, source, and ID
+remain. Task deadlines are independent of scheduled intervals. Stored block
+titles are snapshots; display the current task title by looking up `task_id`,
+with the stored title as fallback. Never infer links by matching titles.
+
+**Frontend limitation:** the API supports multiple blocks per task, but the
+current task panel only offers rescheduling of the first linked block and does
+not yet provide a multi-block selection/management UI. No calendar or task-panel
+redesign is included in this phase.
+
+See [Calendar and task integration](calendar-task-integration.md) for examples
+and the complete relationship lifecycle contract.
+
 ## Readiness and regression evidence
 
 | Capability | Status | Existing evidence |
 | --- | --- | --- |
-| Text/image capture into editable, non-persisted drafts | Ready | `tests/test_extraction.py`, `tests/test_image_extraction.py` |
+| Text/image/PDF capture into editable, non-persisted drafts | Ready | `tests/test_extraction.py`, `tests/test_image_extraction.py`, `tests/test_pdf_extraction.py` |
 | Discarding unconfirmed drafts without writes | Ready | Read-only/persistence-boundary capture tests |
 | Breakdown for unsaved and existing tasks | Ready | `tests/test_breakdown.py` |
 | Creating tasks with selected subtasks; appending selected subtasks | Ready | `tests/test_tasks.py`, `tests/test_subtasks.py` |
 | Task/subtask editing, deletion, and independent completion | Ready | `tests/test_tasks.py`, `tests/test_subtasks.py` |
 | Do-Next explanations and first incomplete subtask | Ready | `tests/test_do_next.py`, `tests/test_do_next_integration.py` |
 | Confirmed progress persistence and account ownership | Ready | PostgreSQL-backed task, subtask, and Do-Next integration tests |
-| Blockers corrected for this review | None | No implementation defect preventing the stated MVP workflows was found. |
+| Persistent linked task/calendar blocks and lifecycle | Ready | `tests/test_calendar_task_links.py`, `tests/test_schedules.py`, `tests/test_tasks.py` |
+| Versioned migration from populated schemas and restore | Ready | `tests/test_migrations.py`, `verification_tests/test_migration_restore.py` |
+| Multi-block task management in the frontend | Limited | API supports many blocks per task; the current task panel reschedules only the first linked block. |
 
-No new endpoints, tables, migrations, or duplicate regression tests are needed.
+Calendar relationships reuse the existing schedule endpoints. Migration 0003
+adds nullable `schedules.task_id` and a same-owner composite foreign key; existing
+blocks are preserved unlinked. No links are inferred from titles. See the
+[calendar and task integration contract](calendar-task-integration.md).
+
 Deferred: a shared AI quota store for multi-instance deployments (the current
-limiter is process-local), write idempotency keys, and live AI-quality
-evaluation. Automated verification uses a fake provider and does not assess
-Gemini output quality.
+limiter is process-local), write idempotency keys, a multi-block task-panel
+workflow, and live AI-quality evaluation. Automated verification uses fake
+providers and does not assess Gemini output quality.
 
-Verification for this assessment: 12 focused tests passed on the approved
-disposable PostgreSQL harness. The broader suite was intentionally stopped
-because each test provisions an isolated database and the run was progressing
-slowly; no full-suite pass is claimed.
+Final focused verification on the disposable PostgreSQL 14.20 harness:
+`tests/test_migrations.py` (40 passed); calendar/task and schedule regressions
+(169 passed); PDF/image/text capture regressions (156 passed, 19 skipped because
+the PDF sandbox worker requires Linux); backup/restore and PostgreSQL safety
+regressions (39 passed). Frontend verification: `npm ci`, 37 tests passed,
+production build succeeded, and the schedule adapter plus SEC-02 credential
+isolation tests passed (7 tests). No live Gemini or production service was used.

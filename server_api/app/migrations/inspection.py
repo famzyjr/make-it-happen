@@ -1,14 +1,17 @@
 """Compare managed public relations against frozen PostgreSQL catalog definitions."""
 
+import copy
 import json
 from pathlib import Path
 
 AUTH = ("users", "sessions")
 FOUR = (*AUTH, "tasks", "subtasks")
 BUSINESS = (*FOUR, "schedules")
-CURRENT = (*BUSINESS, "auth_rate_limits", "auth_rate_limit_capacity")
+CURRENT_V2 = "current-v2"
+CURRENT = "current-v3"
+CURRENT_TABLES = (*BUSINESS, "auth_rate_limits", "auth_rate_limit_capacity")
 LEDGER = "schema_migrations"
-MANAGED = (*CURRENT, LEDGER)
+MANAGED = (*CURRENT_TABLES, LEDGER)
 
 
 class MigrationError(Exception):
@@ -49,6 +52,12 @@ def catalog(db):
 
 
 EXPECTED = json.loads(Path(__file__).with_name("catalog.json").read_text())
+V2_EXPECTED = copy.deepcopy(EXPECTED)
+V2_EXPECTED["tasks"]["constraints"].pop("tasks_user_id_id_key")
+V2_EXPECTED["tasks"]["indexes"].pop("tasks_user_id_id_key")
+V2_EXPECTED["schedules"]["columns"].remove("task_id text nullable")
+V2_EXPECTED["schedules"]["constraints"].pop("schedules_user_task_fkey")
+V2_EXPECTED["schedules"]["indexes"].pop("idx_schedules_user_task_id")
 
 
 def classify(db):
@@ -75,10 +84,19 @@ def classify(db):
         if db.execute("SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace").fetchone():
             raise MigrationError("Unrecognized nonempty public schema.")
         return (), False, False
-    allowed = (BUSINESS, CURRENT) if tracked else (AUTH, FOUR, BUSINESS, CURRENT)
-    layout = next((group for group in allowed if tables == set(group)), None)
+    if tables == set(CURRENT_TABLES):
+        layout = (
+            CURRENT
+            if "task_id text nullable" in (actual["schedules"]["columns"] or [])
+            else CURRENT_V2
+        )
+    else:
+        allowed = (BUSINESS,) if tracked else (AUTH, FOUR, BUSINESS)
+        layout = next((group for group in allowed if tables == set(group)), None)
     if not layout:
         raise MigrationError("Unsupported table combination.")
+    if tracked and layout not in (BUSINESS, CURRENT_V2, CURRENT):
+        raise MigrationError("Unsupported tracked schema.")
 
     # Normalize only the two independently documented historical differences.
     missing_identity = False
@@ -88,7 +106,7 @@ def classify(db):
         if columns and columns[0] == "id bigint required":
             missing_identity = True
             columns[0] = EXPECTED["users"]["columns"][0]
-        if "tasks" in layout:
+        if "tasks" in tables:
             fk = actual["tasks"]["constraints"] or {}
             checks = actual["subtasks"]["constraints"] or {}
             if (fk.get("tasks_user_id_fkey") == "FOREIGN KEY (user_id) REFERENCES users(id)"
@@ -104,18 +122,18 @@ def classify(db):
                     actual[table]["constraints"][key] = original
                 fk["tasks_user_id_fkey"] = EXPECTED["tasks"]["constraints"]["tasks_user_id_fkey"]
                 del checks["subtasks_position_check"]
-            elif layout == FOUR:
+            elif tables == set(FOUR):
                 raise MigrationError("Unrecognized four-table schema.")
+    expected_shapes = EXPECTED if layout == CURRENT else V2_EXPECTED
     for name, shape in actual.items():
-        if shape != EXPECTED[name]:
+        if shape != expected_shapes[name]:
             raise MigrationError(f"Schema drift in {name}.")
-    if layout == CURRENT:
+    if layout in (CURRENT_V2, CURRENT) and not db.execute("""
+        SELECT 1 FROM public.auth_rate_limit_capacity
+        WHERE id=1 AND active_rows=(SELECT count(*) FROM public.auth_rate_limits)
+    """).fetchone():
         # Expired rows still count until cleanup deletes them in the same transaction.
-        if not db.execute("""
-            SELECT 1 FROM public.auth_rate_limit_capacity
-            WHERE id=1 AND active_rows=(SELECT count(*) FROM public.auth_rate_limits)
-        """).fetchone():
-            raise MigrationError("Rate limit capacity mismatch.")
+        raise MigrationError("Rate limit capacity mismatch.")
     return layout, missing_identity, legacy
 
 

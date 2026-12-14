@@ -23,6 +23,10 @@ class ScheduleOwnerNotFound(Exception):
     """The authenticated owner disappeared before a schedule mutation."""
 
 
+class ScheduleTaskNotFound(Exception):
+    """A requested task link is missing or is not owned by the calendar owner."""
+
+
 def lock_schedule_owner(db: Connection, user_id: int) -> None:
     """Serialize cooperating application mutations until transaction end.
 
@@ -47,7 +51,7 @@ def list_schedules(
 
     query = """
         SELECT id, title, date, start_time, end_time,
-               category, source, created_at
+               category, source, created_at, task_id
         FROM schedules
         WHERE user_id = %s
     """
@@ -73,6 +77,17 @@ def get_schedule(
 
     schedules = list_schedules(db, user_id, schedule_id=schedule_id)
     return schedules[0] if schedules else None
+
+
+def _require_task_owner(db: Connection, user_id: int, task_id: str) -> None:
+    """Lock and validate a task only after taking the owner lock."""
+
+    row = db.execute(
+        "SELECT id FROM tasks WHERE id = %s AND user_id = %s FOR UPDATE",
+        (task_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise ScheduleTaskNotFound
 
 
 def _find_overlap(
@@ -158,9 +173,9 @@ def _insert_schedule(
         """
         INSERT INTO schedules (
             id, user_id, title, date, start_time, end_time,
-            category, source, created_at
+            category, source, created_at, task_id
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             schedule_id,
@@ -172,6 +187,7 @@ def _insert_schedule(
             payload.category,
             payload.source,
             now,
+            str(payload.task_id) if payload.task_id is not None else None,
         ),
     )
     schedule = get_schedule(db, user_id, schedule_id)
@@ -188,6 +204,9 @@ def create_schedules(
     """Validate and insert one calendar mutation atomically."""
 
     lock_schedule_owner(db, user_id)
+    for payload in payloads:
+        if payload.task_id is not None:
+            _require_task_owner(db, user_id, str(payload.task_id))
     _raise_if_batch_conflicts(db, user_id, payloads)
     return [_insert_schedule(db, user_id, payload) for payload in payloads]
 
@@ -226,6 +245,9 @@ def update_schedule(
     if current is None:
         return None
 
+    if "task_id" in changes and changes["task_id"] is not None:
+        _require_task_owner(db, user_id, str(changes["task_id"]))
+
     requested_date = changes.get("date")
     date = requested_date.isoformat() if requested_date is not None else current["date"]
     start_time = changes.get("start_time", current["start_time"])
@@ -255,7 +277,7 @@ def update_schedule(
                 "end_time": saved["end_time"],
             }])
 
-    editable_columns = ("title", "date", "start_time", "end_time", "category", "source")
+    editable_columns = ("title", "date", "start_time", "end_time", "category", "source", "task_id")
     assignments = []
     values = []
     for column in editable_columns:
@@ -263,6 +285,9 @@ def update_schedule(
             if column == "date":
                 assert requested_date is not None
                 value = requested_date.isoformat()
+            elif column == "task_id":
+                task_id = changes.get("task_id")
+                value = str(task_id) if task_id is not None else None
             else:
                 value = changes.get(column)
             assignments.append(f"{column} = %s")

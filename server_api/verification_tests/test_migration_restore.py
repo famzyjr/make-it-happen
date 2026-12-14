@@ -78,7 +78,16 @@ def test_restore(versioned):
             run(destination.connect, "upgrade")
             run(destination.connect, "check")
             after = snapshot(destination)
-            assert all(after[name] == data for name, data in before.items())
+            for name, data in before.items():
+                if not versioned and name == "schedules":
+                    saved = after[name]
+                    assert [
+                        {key: value for key, value in row.items() if key != "task_id"}
+                        for row in saved
+                    ] == data
+                    assert all(row["task_id"] is None for row in saved)
+                else:
+                    assert after[name] == data
             with destination.connect() as db:
                 assert db.execute("""
                     INSERT INTO users VALUES(DEFAULT,'Next','next@example.test','hash','2026')

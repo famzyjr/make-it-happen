@@ -143,7 +143,22 @@ def update_task(
 
 
 def delete_task(db: Connection, user_id: int, task_id: str) -> bool:
-    cursor = db.execute("DELETE FROM tasks WHERE id = %s AND user_id = %s", (task_id, user_id))
+    """Atomically unlink owned calendar blocks before deleting the task."""
+    owner = db.execute(
+        "SELECT id FROM users WHERE id = %s FOR NO KEY UPDATE",
+        (user_id,),
+    ).fetchone()
+    if owner is None or not _lock_task(db, user_id, task_id):
+        return False
+
+    db.execute(
+        "UPDATE schedules SET task_id = NULL WHERE user_id = %s AND task_id = %s",
+        (user_id, task_id),
+    )
+    cursor = db.execute(
+        "DELETE FROM tasks WHERE id = %s AND user_id = %s",
+        (task_id, user_id),
+    )
     return cursor.rowcount != 0
 
 

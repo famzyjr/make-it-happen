@@ -7,12 +7,21 @@ from psycopg.errors import LockNotAvailable, QueryCanceled
 from psycopg.rows import dict_row
 
 from .adoption import reconcile
-from .inspection import BUSINESS, CURRENT, MigrationError, classify, identity_restart
+from .inspection import (
+    BUSINESS,
+    CURRENT,
+    CURRENT_TABLES,
+    CURRENT_V2,
+    MigrationError,
+    classify,
+    identity_restart,
+)
 
 DIRECTORY = Path(__file__).with_name("sql")
 MANIFEST = (
     ("0001_business_schema", "2d61b92d74b02ee2472072d25c91a86f23cededa9a634c42217451cc21245ff5"),
     ("0002_auth_rate_limits", "a2e208750e84dfafe62e62777b6bcdffa856ed1dbd8cb7087171e569ed212975"),
+    ("0003_schedule_task_links", "8d138b7ea8dac0b0682b1a614f4c4e7abcb31e35918518012c9d2a4afa4b78a1"),
 )
 CREATE_LEDGER = """
 CREATE TABLE public.schema_migrations (
@@ -41,8 +50,8 @@ def history(db, layout):
     if not db.execute("SELECT to_regclass('public.schema_migrations') AS ledger").fetchone()["ledger"]:
         return 0
     rows = db.execute("SELECT version,name,checksum FROM public.schema_migrations ORDER BY version").fetchall()
-    expected = 2 if layout == CURRENT else 1
-    if len(rows) != expected or any(
+    expected = {BUSINESS: 1, CURRENT_V2: 2, CURRENT: 3}.get(layout)
+    if expected is None or len(rows) != expected or any(
         (row["version"], row["name"], row["checksum"]) != (i, *MANIFEST[i-1])
         for i, row in enumerate(rows, 1)
     ):
@@ -72,12 +81,13 @@ def _command(db, command):
     restart = identity_restart(db, missing) if layout else None
     current = version == len(files) and restart is None
     if command == "status":
-        return (f"version={version} tables={len(layout)} legacy_constraints={legacy} "
+        table_count = len(layout) if isinstance(layout, tuple) else len(CURRENT_TABLES)
+        return (f"version={version} tables={table_count} legacy_constraints={legacy} "
                 f"identity_repair={restart is not None} current={current}")
     if command == "check" and not current:
         raise MigrationError("Database requires an explicit upgrade.")
     if current:
-        return "Schema verified at version 2."
+        return "Schema verified at version 3."
 
     if layout:
         db.execute("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE")
@@ -88,19 +98,21 @@ def _command(db, command):
     for number, script in enumerate(files, 1):
         if number <= version:
             continue
-        adopted = bool(layout) if number == 1 else layout == CURRENT
+        adopted = (
+            bool(layout) if number == 1
+            else layout in (CURRENT_V2, CURRENT) if number == 2
+            else layout == CURRENT
+        )
         if not adopted:
             db.execute(script)
-        expected = BUSINESS if number == 1 else CURRENT
-        if classify(db)[0] != (CURRENT if layout == CURRENT else expected):
-            raise MigrationError("Unexpected migration result.")
         db.execute("""
             INSERT INTO public.schema_migrations (version,name,checksum,method)
             VALUES (%s,%s,%s,%s)
         """, (number, *MANIFEST[number-1], "adopted" if adopted else "executed"))
-    if history(db, classify(db)[0]) != len(files) or identity_restart(db, False) is not None:
+    final_layout = classify(db)[0]
+    if history(db, final_layout) != len(files) or final_layout != CURRENT or identity_restart(db, False) is not None:
         raise MigrationError("Final schema verification failed.")
-    return "Schema upgraded to version 2."
+    return "Schema upgraded to version 3."
 
 
 def run(connect, command="check"):

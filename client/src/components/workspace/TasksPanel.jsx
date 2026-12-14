@@ -71,7 +71,7 @@ export default function TasksPanel() {
     scheduleBlocks,
     addScheduleBlock,
     updateScheduleBlock,
-    deleteScheduleBlock,
+    refreshSchedules,
   } = useSchedule();
 
   const [activePanel, setActivePanel] = useState("tasks");
@@ -159,23 +159,8 @@ export default function TasksPanel() {
 
     try {
       if (editingTask) {
-        const existingBlock = getTaskSchedule(editingTask.id);
         await updateTask(editingTask.id, values);
         if (!isSessionCurrent(requestSession)) return;
-
-        if (existingBlock && existingBlock.title !== values.title) {
-          const result = await updateScheduleBlock(
-            existingBlock.id,
-            { title: values.title }
-          );
-
-          if (!isSessionCurrent(requestSession)) return;
-          if (!result) {
-            window.alert(
-              "The task was updated, but its calendar event could not be updated. Please try again."
-            );
-          }
-        }
       } else {
         await addTask(values);
         if (!isSessionCurrent(requestSession)) return;
@@ -201,23 +186,9 @@ export default function TasksPanel() {
     if (!window.confirm("Are you sure you want to delete this task?")) return;
 
     try {
-      const linkedSchedules = scheduleBlocks.filter(
-        (block) => block.taskId === id
-      );
-
-      for (const block of linkedSchedules) {
-        const deleted = await deleteScheduleBlock(block.id);
-        if (!isSessionCurrent(requestSession)) return;
-
-        if (!deleted) {
-          window.alert(
-            "The task could not be fully deleted because its calendar event could not be removed. Please try again."
-          );
-          return;
-        }
-      }
-
       await deleteTask(id);
+      if (!isSessionCurrent(requestSession)) return;
+      await refreshSchedules();
       if (!isSessionCurrent(requestSession)) return;
 
       if (timer.taskId === id) {
