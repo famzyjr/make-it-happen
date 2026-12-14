@@ -140,7 +140,6 @@ def test_decoded_format_determines_sdk_mime(api, auth, fake_provider, image_form
 
 @pytest.mark.parametrize("kind,status,code", [
     ("empty", 422, "capture_invalid_image"),
-    ("pdf", 415, "capture_unsupported_image"),
     ("gif", 415, "capture_unsupported_image"),
     ("truncated_jpeg", 422, "capture_invalid_image"),
     ("short_jpeg", 422, "capture_invalid_image"),
@@ -153,7 +152,6 @@ def test_invalid_image_never_calls_provider(api, auth, fake_provider, png, kind,
     with Image.new("RGB", (32, 24), "black") as second_frame:
         data = {
             "empty": b"",
-            "pdf": b"%PDF-1.7\nsynthetic",
             "gif": picture("GIF"),
             "truncated_jpeg": picture("JPEG")[:-2],
             "short_jpeg": b"\xff\xd8\xff",
@@ -199,7 +197,7 @@ def test_stream_limits_without_trusting_content_length(png, body_limit):
 
     request = Request({"type": "http", "headers": headers}, receive)
     with pytest.raises(AIError, match="capture_file_too_large"):
-        asyncio.run(uploads.read_image_upload(request))
+        asyncio.run(uploads.read_capture_upload(request))
 
 
 def test_pixel_limit_at_and_above(api, auth, fake_provider):
@@ -329,7 +327,7 @@ def test_disconnect_while_receiving_upload_closes_partial_spool(monkeypatch):
     request = Request({"type": "http", "headers": [(b"content-type", FORM_HEADERS["Content-Type"].encode())]},
                       receive)
     with pytest.raises(AIError, match="capture_invalid_multipart"):
-        asyncio.run(uploads.read_image_upload(request))
+        asyncio.run(uploads.read_capture_upload(request))
     assert spools and all(file.closed for file in spools)
 
 
@@ -359,7 +357,7 @@ def test_multipart_deadline_closes_partial_spool_and_restores_capacity(monkeypat
 
         headers = [(b"content-type", FORM_HEADERS["Content-Type"].encode())]
         with pytest.raises(AIError, match="capture_invalid_multipart"):
-            await uploads.read_image_upload(Request({"type": "http", "headers": headers}, receive))
+            await uploads.read_capture_upload(Request({"type": "http", "headers": headers}, receive))
         assert all(file.closed for file in spools)
         assert uploads._UPLOAD_SLOTS.acquire(blocking=False)
         assert uploads._UPLOAD_SLOTS.acquire(blocking=False)
@@ -396,7 +394,7 @@ def test_cancelled_decode_retains_upload_capacity_until_thread_finishes(api, png
 
         assert uploads._UPLOAD_SLOTS.acquire(blocking=False)
         try:
-            pending = asyncio.create_task(uploads.read_image_upload(request()))
+            pending = asyncio.create_task(uploads.read_capture_upload(request()))
             ready = asyncio.create_task(entered.wait())
             done, _ = await asyncio.wait({pending, ready}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
             if pending in done:
@@ -407,7 +405,7 @@ def test_cancelled_decode_retains_upload_capacity_until_thread_finishes(api, png
             with pytest.raises(asyncio.CancelledError):
                 await pending
             with pytest.raises(AIError, match="ai_unavailable"):
-                await uploads.read_image_upload(request())
+                await uploads.read_capture_upload(request())
             decode, = uploads._DECODES
             release.set()
             await asyncio.wait_for(asyncio.shield(decode), 10)
@@ -569,17 +567,18 @@ def test_openapi_request_auth_response_and_error_examples(api):
     assert set(schema["required"]) == set(schema["properties"]) == {"file", "timezone"}
     assert schema["properties"]["file"]["format"] == "binary"
     assert schema["properties"]["timezone"]["examples"] == ["Africa/Lagos"]
-    assert all(word in image["description"] for word in ("JPEG", "PNG", "5,000,000", "16,000,000"))
+    assert all(word in image["description"] for word in ("JPEG", "PNG", "PDF", "5,000,000", "16,000,000", "10,000"))
     success = image["responses"]["200"]["content"]["application/json"]
     assert success["schema"] == text["responses"]["200"]["content"]["application/json"]["schema"]
     assert success["examples"]["no_action"]["value"] == envelope()
     for status, codes in {
         "401": {"invalid_session"},
-        "413": {"capture_file_too_large", "capture_image_too_large"},
-        "415": {"capture_unsupported_image"},
-        "422": {"capture_invalid_multipart", "capture_invalid_timezone", "capture_invalid_image"},
+        "413": {"capture_file_too_large", "capture_image_too_large", "capture_pdf_page_limit", "capture_pdf_text_limit"},
+        "415": {"capture_unsupported_image", "capture_pdf_encrypted", "capture_pdf_no_text", "capture_pdf_unsupported"},
+        "422": {"capture_invalid_multipart", "capture_invalid_timezone", "capture_invalid_image",
+                "capture_pdf_invalid", "capture_pdf_resource_limit"},
         "429": {"ai_usage_limit"}, "502": {"ai_invalid_output", "ai_refused"},
-        "503": {"ai_not_configured", "ai_upstream_quota", "ai_unavailable"},
-        "504": {"ai_timeout"},
+        "503": {"ai_not_configured", "ai_upstream_quota", "ai_unavailable", "capture_pdf_unavailable"},
+        "504": {"ai_timeout", "capture_pdf_timeout"},
     }.items():
         assert set(image["responses"][status]["content"]["application/json"]["examples"]) == codes

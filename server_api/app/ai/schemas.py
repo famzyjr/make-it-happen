@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from .capture_limits import MAX_SOURCE_CHARACTERS
+
 IANA_TIMEZONES = frozenset(available_timezones()) - {"localtime", "posixrules"}
 
 
@@ -31,7 +33,7 @@ class StrictModel(BaseModel):
 
 class ExtractRequest(StrictModel):
     text: str = Field(
-        min_length=1, max_length=10000,
+        min_length=1, max_length=MAX_SOURCE_CHARACTERS,
         examples=["Prepare the showcase by Thursday. Bring the demo phone."],
     )
     timezone: CaptureTimezone
