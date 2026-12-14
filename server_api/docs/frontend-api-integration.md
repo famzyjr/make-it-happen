@@ -58,6 +58,7 @@ five drafts; an empty `drafts` array is a valid no-action result.
 (5 MB, decimal) and 16,000,000 pixels.
 Use the browser's `FormData`; do not set the multipart `Content-Type` header
 manually, so the browser can add its boundary.
+PDF upload is not part of the currently merged API contract.
 
 Image and text capture return the same draft shape. Nothing is persisted,
 including on provider errors. Discarding a draft therefore requires no API
