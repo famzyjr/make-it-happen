@@ -1,150 +1,93 @@
-
-import { useRef, useState } from "react";
-import {
-  ListTodo,
-  Sparkles,
-  X,
-} from "lucide-react";
-
-import CalendarView from "../components/planner/CalendarView";
+import { useEffect, useRef, useState } from "react";
+import { ListTodo, Plus, Sparkles } from "lucide-react";
 import AIOrganiser from "../components/ai-assistant/AIOrganiser";
+import CalendarView from "../components/planner/CalendarView";
+import ScheduleDialog from "../components/planner/ScheduleDialog";
+import { byStart, dateKey, localDate } from "../components/planner/calendarDates";
+import { Feedback } from "../components/ui/Feedback";
+import { PageContainer, PageHeader } from "../components/ui/Page";
+import { Button, Card } from "../components/ui/Primitives";
 import TasksPanel from "../components/workspace/TasksPanel";
 
-import { PageContainer, PageHeader } from "../components/ui/Page";
-import { Button } from "../components/ui/Primitives";
+const desktop = "(min-width: 1152px)";
 
-// Right sidebar navigation
-const panelOptions = [
-  {
-    id: "tasks",
-    label: "Tasks",
-    icon: ListTodo,
-  },
-  {
-    id: "chat",
-    label: "AI Chat",
-    icon: Sparkles,
-  },
-];
+function useDefaultView() {
+  const [view, setView] = useState(() => window.matchMedia?.(desktop).matches ? "Week" : "Day");
+  useEffect(() => {
+    const media = window.matchMedia?.(desktop);
+    const change = () => setView(media.matches ? "Week" : "Day");
+    media?.addEventListener("change", change);
+    return () => media?.removeEventListener("change", change);
+  }, []);
+  return view;
+}
 
 export default function PlannerPage() {
-  const [compact] = useState(() => window.matchMedia?.("(width < 80rem)").matches ?? false);
-  const panelButtons = useRef({});
-
-  // Calendar state
   const [currentDate, setCurrentDate] = useState(() => new Date());
-  const [activeView, setActiveView] = useState(compact ? "Day" : "Week");
+  const defaultView = useDefaultView();
+  const [preferredView, setPreferredView] = useState(null);
+  const [editor, setEditor] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const focusFallback = useRef(null);
 
-  // Right sidebar state
-  const [activePanel, setActivePanel] = useState(compact ? null : "tasks");
-
-  // Update calendar after AI adds an event
-  function handleEventAdded(date) {
-    setCurrentDate(new Date(`${date}T00:00:00`));
-    setActiveView("Day");
+  function openEditor(draft) {
+    focusFallback.current = document.activeElement;
+    setNotice("");
+    setEditor(draft);
   }
 
-  // Open or close a panel
-  function togglePanel(panel) {
-    setActivePanel((current) =>
-      current === panel ? null : panel
-    );
+  function onSaved(result) {
+    if (result.action === "delete") {
+      setNotice("Calendar block deleted.");
+    } else {
+      setCurrentDate(localDate(result.date));
+      setNotice(result.action === "create" ? "Calendar block added." : "Calendar block updated.");
+    }
+    const trigger = focusFallback.current;
+    if (trigger) requestAnimationFrame(() => {
+      if (!trigger.isConnected) document.getElementById("calendar-add-block")?.focus();
+    });
   }
 
-  function closePanel() {
-    panelButtons.current[activePanel]?.focus();
-    setActivePanel(null);
+  function onPlanSaved(items) {
+    setCurrentDate(localDate([...items].sort(byStart)[0].date));
+    setNotice(`${items.length} ${items.length === 1 ? "block" : "blocks"} added to your calendar.`);
   }
 
   return (
     <PageContainer width="wide">
-      <PageHeader title="Calendar" />
-      <section className="relative flex h-[max(36rem,70dvh)] min-w-0 overflow-hidden rounded-2xl border border-line bg-surface">
-
-        {/* MAIN CALENDAR */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
-          <CalendarView
-            currentDate={currentDate}
-            setCurrentDate={setCurrentDate}
-            activeView={activeView}
-            setActiveView={setActiveView}
-          />
-        </div>
-
-        {/* RIGHT CONTENT PANEL */}
-        {activePanel && (
-          <aside
-            aria-label={
-              activePanel === "tasks"
-                ? "Tasks panel"
-                : "AI chat panel"
-            }
-            className="absolute inset-y-0 right-[52px] z-30 flex w-[calc(100%-52px)] max-w-[360px] flex-col border-l border-slate-200 bg-white shadow-xl sm:w-[340px] xl:static xl:z-auto xl:w-[340px] xl:shrink-0 xl:shadow-none"
-          >
-
-            {/* MOBILE PANEL HEADER */}
-            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 xl:hidden">
-              <span className="text-sm font-semibold text-slate-800">
-                {activePanel === "tasks" ? "Tasks" : "AI Chat"}
-              </span>
-
-              <Button
-                type="button"
-                onClick={closePanel}
-                aria-label="Close panel"
-                variant="ghost"
-                className="ui-icon-button"
-              >
-                <X size={18} aria-hidden="true" />
-              </Button>
-            </div>
-
-            {/* PANEL CONTENT */}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {activePanel === "tasks" ? (
-                <TasksPanel />
-              ) : (
-                <AIOrganiser
-                  onEventAdded={handleEventAdded}
-                />
-              )}
-            </div>
-          </aside>
-        )}
-
-        {/* PERMANENT RIGHT ICON RAIL */}
-        <nav
-          aria-label="Planner tools"
-          className="z-40 flex h-full w-[52px] shrink-0 flex-col items-center gap-2 border-l border-slate-200 bg-slate-50 px-1 py-4"
-        >
-
-          {/* TASKS AND AI CHAT */}
-          {panelOptions.map((item) => {
-            const Icon = item.icon;
-            const active = activePanel === item.id;
-
-            return (
-              <button
-                key={item.id}
-                ref={(node) => { panelButtons.current[item.id] = node; }}
-                type="button"
-                onClick={() => togglePanel(item.id)}
-                aria-label={`${active ? "Close" : "Open"} ${item.label} panel`}
-                aria-pressed={active}
-                title={item.label}
-                className={`flex size-11 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 motion-reduce:transition-none ${
-                  active
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "text-slate-500 hover:bg-white hover:text-emerald-700"
-                }`}
-              >
-                <Icon size={20} aria-hidden="true" />
-              </button>
-            );
-          })}
-
+      <PageHeader title="Calendar" actions={(
+        <nav aria-label="Planner tools" className="flex flex-wrap gap-1 sm:gap-2">
+          <Button id="calendar-add-block" className="max-sm:px-2.5" onClick={() => openEditor({ date: dateKey(currentDate) })}>
+            <Plus size={17} aria-hidden="true" /> Add block
+          </Button>
+          <Button variant="secondary" className="max-sm:px-2.5" onClick={() => { setNotice(""); setAiOpen(true); }}>
+            <Sparkles size={17} aria-hidden="true" /> Plan with AI
+          </Button>
+          <Button variant="ghost" className="max-sm:px-0" aria-label="Tasks panel" aria-expanded={tasksOpen} aria-controls="calendar-task-panel" onClick={() => setTasksOpen(!tasksOpen)}>
+            <ListTodo size={17} aria-hidden="true" /> <span className="hidden sm:inline">Tasks panel</span>
+          </Button>
         </nav>
-      </section>
+      )} />
+      <div id="calendar-task-panel" hidden={!tasksOpen}>
+        {tasksOpen && (
+          <Card className="mb-4 h-[min(32rem,65dvh)] min-h-64 min-w-0 overflow-hidden">
+            <TasksPanel onScheduleSaved={onSaved} />
+          </Card>
+        )}
+      </div>
+      {notice && <div className="mb-4"><Feedback tone="success">{notice}</Feedback></div>}
+      <CalendarView currentDate={currentDate} setCurrentDate={setCurrentDate}
+        view={preferredView ?? defaultView} setView={setPreferredView}
+        onEdit={(block) => openEditor({ block })} onAdd={(date) => openEditor({ date })} />
+      <ScheduleDialog open={Boolean(editor)} block={editor?.block} date={editor?.date}
+        onClose={() => {
+          focusFallback.current = null;
+          setEditor(null);
+        }} onSaved={onSaved} />
+      <AIOrganiser open={aiOpen} onClose={() => setAiOpen(false)} onSaved={onPlanSaved} />
     </PageContainer>
   );
 }

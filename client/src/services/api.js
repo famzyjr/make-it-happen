@@ -92,6 +92,7 @@ export async function apiRequest(endpoint, options = {}) {
     );
 
     error.status = response.status;
+    error.details = data;
 
     if (response.status === 401 && session?.isCurrent()) {
       session.invalidateIfCurrent?.();

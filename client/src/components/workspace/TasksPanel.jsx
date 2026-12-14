@@ -19,7 +19,6 @@ import {
   Clock3,
   CalendarDays,
   X,
-  LoaderCircle,
 } from "lucide-react";
 
 import { useTasks } from "../../context/TaskContext";
@@ -28,6 +27,9 @@ import { useAuth } from "../../context/AuthContext";
 import { isSessionCurrent } from "../../services/sessionUtils";
 import AddTaskModal from "../tasks/AddTaskModal";
 import CapturePage from "../../pages/CapturePage";
+import ScheduleDialog from "../planner/ScheduleDialog";
+import { byStart, humanDate, interval } from "../planner/calendarDates";
+import { Button } from "../ui/Primitives";
 
 const categoryColors = {
   Education: "bg-violet-500",
@@ -47,17 +49,7 @@ function formatDuration(seconds) {
     .join(":");
 }
 
-function getTodayDate() {
-  const today = new Date();
-
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-export default function TasksPanel() {
+export default function TasksPanel({ onScheduleSaved }) {
   const { session } = useAuth();
   const {
     tasks,
@@ -69,8 +61,6 @@ export default function TasksPanel() {
 
   const {
     scheduleBlocks,
-    addScheduleBlock,
-    updateScheduleBlock,
     refreshSchedules,
   } = useSchedule();
 
@@ -86,15 +76,7 @@ export default function TasksPanel() {
   const [expandedTaskId, setExpandedTaskId] = useState(null);
   const [areAllExpanded, setAreAllExpanded] = useState(false);
 
-  const [schedulingTask, setSchedulingTask] = useState(null);
-  const [isSavingSchedule, setIsSavingSchedule] = useState(false);
-  const [scheduleError, setScheduleError] = useState("");
-
-  const [scheduleForm, setScheduleForm] = useState({
-    date: "",
-    startTime: "09:00",
-    duration: 60,
-  });
+  const [scheduleEditor, setScheduleEditor] = useState(null);
 
   const [timer, setTimer] = useState({
     taskId: null,
@@ -136,12 +118,6 @@ export default function TasksPanel() {
   const completedTasks = visibleTasks.filter(
     (task) => task.status === "Completed"
   );
-
-  function getTaskSchedule(taskId) {
-    return scheduleBlocks.find(
-      (block) => block.taskId === taskId
-    );
-  }
 
   function openCreateModal() {
     setEditingTask(null);
@@ -275,137 +251,6 @@ export default function TasksPanel() {
     setExpandedTaskId(null);
     setAreAllExpanded(false);
   }
-
-  function openScheduleModal(task) {
-    const existingBlock = getTaskSchedule(task.id);
-
-    setSchedulingTask(task);
-    setScheduleError("");
-
-    setScheduleForm({
-      date: existingBlock?.date || getTodayDate(),
-      startTime: existingBlock?.startTime || "09:00",
-      duration: existingBlock
-        ? calculateDuration(
-            existingBlock.startTime,
-            existingBlock.endTime
-          )
-        : Number(task.estimatedMinutes) || 60,
-    });
-  }
-
-  function closeScheduleModal() {
-    if (isSavingSchedule) return;
-
-    setSchedulingTask(null);
-    setScheduleError("");
-  }
-
-  function calculateDuration(startTime, endTime) {
-    if (!startTime || !endTime) return 60;
-
-    const [startHours, startMinutes] = startTime
-      .split(":")
-      .map(Number);
-
-    const [endHours, endMinutes] = endTime
-      .split(":")
-      .map(Number);
-
-    const start = startHours * 60 + startMinutes;
-    const end = endHours * 60 + endMinutes;
-
-    return Math.max(1, end - start);
-  }
-
-  async function handleScheduleSubmit(event) {
-    event.preventDefault();
-
-    if (!schedulingTask || isSavingSchedule || !isSessionCurrent(session)) return;
-    const requestSession = session;
-
-    const duration = Number(scheduleForm.duration);
-
-    if (
-      !scheduleForm.date ||
-      !scheduleForm.startTime ||
-      !Number.isFinite(duration) ||
-      duration < 1
-    ) {
-      setScheduleError(
-        "Please provide a valid date, start time, and duration."
-      );
-      return;
-    }
-
-    const [hours, minutes] = scheduleForm.startTime
-      .split(":")
-      .map(Number);
-
-    const startMinutes = hours * 60 + minutes;
-    const endMinutes = startMinutes + duration;
-
-    if (endMinutes > 1440) {
-      setScheduleError(
-        "This task would end after midnight. Please choose an earlier start time or shorter duration."
-      );
-      return;
-    }
-
-    const endHours = Math.floor(endMinutes / 60);
-    const remainingMinutes = endMinutes % 60;
-
-    const endTime = `${String(endHours).padStart(2, "0")}:${String(
-      remainingMinutes
-    ).padStart(2, "0")}`;
-
-    const existingBlock = getTaskSchedule(schedulingTask.id);
-
-    const scheduleData = {
-      taskId: schedulingTask.id,
-      title: schedulingTask.title,
-      date: scheduleForm.date,
-      startTime: scheduleForm.startTime,
-      endTime,
-      category: schedulingTask.category || "Personal",
-      type: "task",
-    };
-
-    setIsSavingSchedule(true);
-    setScheduleError("");
-
-    try {
-      const result = existingBlock
-        ? await updateScheduleBlock(
-            existingBlock.id,
-            scheduleData
-          )
-        : await addScheduleBlock(scheduleData);
-
-      if (!isSessionCurrent(requestSession)) return;
-      if (!result) {
-        setScheduleError(
-          "Unable to save this schedule. Check for conflicts and try again."
-        );
-        return;
-      }
-
-      setSchedulingTask(null);
-    } catch (error) {
-      if (isSessionCurrent(requestSession)) {
-        setScheduleError(
-          error.message || "Unable to save this schedule. Please try again."
-        );
-      }
-    } finally {
-      if (isSessionCurrent(requestSession)) setIsSavingSchedule(false);
-    }
-  }
-
-  const allExpanded =
-    areAllExpanded ||
-    (activeTasks.length > 0 &&
-      activeTasks.every((task) => task.id === expandedTaskId));
 
   const focusStyle =
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600";
@@ -554,7 +399,7 @@ export default function TasksPanel() {
                         categoryColors[task.category] ||
                         categoryColors.default;
 
-                      const existingSchedule = getTaskSchedule(task.id);
+                      const scheduled = scheduleBlocks.filter((block) => block.taskId === task.id).sort(byStart);
 
                       return (
                         <article
@@ -635,17 +480,17 @@ export default function TasksPanel() {
                                   </p>
                                 )}
 
-                                {existingSchedule && (
-                                  <div className="rounded-lg bg-emerald-50 p-2">
-                                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
-                                      <CalendarDays size={13} aria-hidden="true" />
-                                      Scheduled
-                                    </p>
-
-                                    <p className="mt-1 text-[11px] text-emerald-700">
-                                      {existingSchedule.date} · {existingSchedule.startTime} – {existingSchedule.endTime}
-                                    </p>
-                                  </div>
+                                {scheduled.length > 0 && (
+                                  <ul className="space-y-1" aria-label="Scheduled work sessions">
+                                    {scheduled.map((block) => (
+                                      <li key={block.id}>
+                                        <Button variant="secondary" className="text-left"
+                                          onClick={() => setScheduleEditor({ block })}>
+                                          {humanDate(block.date)} · {interval(block)}
+                                        </Button>
+                                      </li>
+                                    ))}
+                                  </ul>
                                 )}
 
                                 {elapsed > 0 && (
@@ -686,17 +531,10 @@ export default function TasksPanel() {
                                 Mark Done
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => openScheduleModal(task)}
-                                className={`inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 hover:text-emerald-800 ${focusStyle}`}
-                              >
+                              <Button variant="ghost" onClick={() => setScheduleEditor({ task })}>
                                 <CalendarDays size={15} aria-hidden="true" />
-
-                                {existingSchedule
-                                  ? "Reschedule"
-                                  : "Schedule"}
-                              </button>
+                                Schedule session
+                              </Button>
 
                               <button
                                 type="button"
@@ -890,171 +728,8 @@ export default function TasksPanel() {
         </div>
       )}
 
-      {/* SCHEDULE TASK MODAL */}
-      {schedulingTask && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              closeScheduleModal();
-            }
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="schedule-task-heading"
-            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h2
-                  id="schedule-task-heading"
-                  className="text-lg font-bold text-slate-900"
-                >
-                  Schedule task
-                </h2>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Add this task to your planner.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={closeScheduleModal}
-                disabled={isSavingSchedule}
-                aria-label="Close scheduling window"
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-50"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-
-            <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm font-semibold text-slate-800">
-              {schedulingTask.title}
-            </p>
-
-            {scheduleError && (
-              <p
-                className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700"
-                role="alert"
-              >
-                {scheduleError}
-              </p>
-            )}
-
-            <form
-              onSubmit={handleScheduleSubmit}
-              className="mt-4 space-y-4"
-            >
-              <div>
-                <label
-                  htmlFor="schedule-date"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  Date
-                </label>
-
-                <input
-                  id="schedule-date"
-                  type="date"
-                  required
-                  value={scheduleForm.date}
-                  disabled={isSavingSchedule}
-                  onChange={(event) =>
-                    setScheduleForm((current) => ({
-                      ...current,
-                      date: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="schedule-start-time"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  Start time
-                </label>
-
-                <input
-                  id="schedule-start-time"
-                  type="time"
-                  required
-                  value={scheduleForm.startTime}
-                  disabled={isSavingSchedule}
-                  onChange={(event) =>
-                    setScheduleForm((current) => ({
-                      ...current,
-                      startTime: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="schedule-duration"
-                  className="mb-1.5 block text-xs font-semibold text-slate-700"
-                >
-                  Duration (minutes)
-                </label>
-
-                <input
-                  id="schedule-duration"
-                  type="number"
-                  min="1"
-                  max="1440"
-                  required
-                  value={scheduleForm.duration}
-                  disabled={isSavingSchedule}
-                  onChange={(event) =>
-                    setScheduleForm((current) => ({
-                      ...current,
-                      duration: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-50"
-                />
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={closeScheduleModal}
-                  disabled={isSavingSchedule}
-                  className="flex-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={isSavingSchedule}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isSavingSchedule ? (
-                    <>
-                      <LoaderCircle
-                        size={16}
-                        className="animate-spin"
-                        aria-hidden="true"
-                      />
-                      Saving...
-                    </>
-                  ) : (
-                    "Save schedule"
-                  )}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+      <ScheduleDialog open={Boolean(scheduleEditor)} task={scheduleEditor?.task} block={scheduleEditor?.block}
+        onClose={() => setScheduleEditor(null)} onSaved={onScheduleSaved} />
 
       {/* ADD / EDIT TASK MODAL */}
       <AddTaskModal

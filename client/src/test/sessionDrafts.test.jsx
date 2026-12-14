@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const authService = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -63,7 +63,7 @@ function Workspace() {
   return (
     <SessionBoundary>
       <CapturePage />
-      <AIOrganiser />
+      <AIOrganiser open onClose={() => {}} />
     </SessionBoundary>
   );
 }
@@ -87,6 +87,8 @@ async function loginAs(account) {
 }
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
   localStorage.clear();
   vi.clearAllMocks();
   authService.getCurrentUser.mockImplementation(async (token) => ({
@@ -136,18 +138,18 @@ describe("session-memory drafts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Capture item" }));
     expect(screen.getByText("A unsaved capture")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Tell the AI Organiser what you want to plan"), {
+    fireEvent.change(screen.getByLabelText("Planning goal"), {
       target: { value: "A private planning prompt" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send planning request" }));
-    expect(screen.getByText("A private planning prompt")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Generate proposal" }));
+    expect(screen.getByLabelText("Planning goal").value).toBe("A private planning prompt");
 
     fireEvent.click(screen.getByRole("button", { name: "Logout" }));
     await waitFor(() => expect(screen.getByTestId("owner").textContent).toBe("anonymous"));
     await loginAs("B");
 
     expect(screen.queryByText("A unsaved capture")).toBeNull();
-    expect(screen.queryByText("A private planning prompt")).toBeNull();
+    expect(screen.getByLabelText("Planning goal").value).toBe("");
     expect(localStorage.getItem("make-it-happen-captures")).toBeNull();
   });
 
@@ -157,10 +159,10 @@ describe("session-memory drafts", () => {
 
     renderApplication();
     await loginAs("A");
-    fireEvent.change(screen.getByLabelText("Tell the AI Organiser what you want to plan"), {
+    fireEvent.change(screen.getByLabelText("Planning goal"), {
       target: { value: "A plan" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send planning request" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate proposal" }));
     await waitFor(() => expect(aiService.generateScheduleProposal).toHaveBeenCalled());
     expect(aiService.generateScheduleProposal.mock.calls[0][0].token).toBe("token-A");
 
@@ -168,18 +170,21 @@ describe("session-memory drafts", () => {
     await waitFor(() => expect(screen.getByTestId("owner").textContent).toBe("anonymous"));
     await loginAs("B");
 
-    pendingProposal.resolve({
-      items: [{
-        title: "A delayed private proposal",
-        date: "2026-12-15",
-        start_time: "09:00",
-        end_time: "10:00",
-      }],
+    await act(async () => {
+      pendingProposal.resolve({
+        items: [{
+          title: "A delayed private proposal",
+          date: "2026-12-15",
+          start_time: "09:00",
+          end_time: "10:00",
+        }],
+      });
+      await pendingProposal.promise;
     });
 
     await waitFor(() => expect(screen.getByTestId("owner").textContent).toBe("B"));
     expect(screen.queryByText("A delayed private proposal")).toBeNull();
-    expect(screen.queryByText("A plan")).toBeNull();
+    expect(screen.getByLabelText("Planning goal").value).toBe("");
     expect(localStorage.getItem("make-it-happen-ai-chat-A")).toBeNull();
   });
 });
