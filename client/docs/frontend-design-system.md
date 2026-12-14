@@ -79,11 +79,11 @@ Use `Modal` for focused workflows such as a short form. Native modality keeps th
 
 | Path | Workspace behaviour |
 | --- | --- |
-| `/today` | Default authenticated route. Working shortcuts are available while the Today workflow is developed. |
+| `/today` | Default authenticated route with capture shortcuts, Do-Next, progress, deadlines and today’s work sessions. |
 | `/tasks` | Current task list, filters, task creation, editing, completion and deletion. |
-| `/tasks/:id` | Read-only entry point for an account task, with separate loading, unavailable and retry states. |
-| `/capture` | Current manual capture inbox and task conversion. |
-| `/calendar` | Existing planner with its Tasks and AI Chat panels. |
+| `/tasks/:id` | Task editing, manual and AI subtasks, and linked work sessions. |
+| `/capture` | Text, image, camera and PDF capture with editable drafts and selective confirmation. |
+| `/calendar` | Calendar views, block editing, AI proposal review, and an active-task scheduling panel. |
 | `/settings` | Account identity and sign-out, reached from the avatar or sidebar account link. |
 | `/dashboard` | Protected compatibility redirect to `/calendar`. |
 | `/`, `/login`, `/register`, `/forgot-password` | Public entry and auth routes. Authenticated visits to `/` go to Today. Sign-in and registration can return to an allowlisted protected URL. |

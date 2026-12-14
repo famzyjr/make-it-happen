@@ -299,10 +299,8 @@ remain. Task deadlines are independent of scheduled intervals. Stored block
 titles are snapshots; display the current task title by looking up `task_id`,
 with the stored title as fallback. Never infer links by matching titles.
 
-**Frontend limitation:** the API supports multiple blocks per task, but the
-current task panel only offers rescheduling of the first linked block and does
-not yet provide a multi-block selection/management UI. No calendar or task-panel
-redesign is included in this phase.
+In the frontend, **Scheduled work** on task details lists all linked blocks and
+supports adding, rescheduling and deleting individual work sessions.
 
 See [Calendar and task integration](calendar-task-integration.md) for examples
 and the complete relationship lifecycle contract.
@@ -320,7 +318,7 @@ and the complete relationship lifecycle contract.
 | Confirmed progress persistence and account ownership | Ready | PostgreSQL-backed task, subtask, and Do-Next integration tests |
 | Persistent linked task/calendar blocks and lifecycle | Ready | `tests/test_calendar_task_links.py`, `tests/test_schedules.py`, `tests/test_tasks.py` |
 | Versioned migration from populated schemas and restore | Ready | `tests/test_migrations.py`, `verification_tests/test_migration_restore.py` |
-| Multi-block task management in the frontend | Limited | API supports many blocks per task; the current task panel reschedules only the first linked block. |
+| Multi-block task management in the frontend | Ready | Task details and Calendar share the schedule provider and edit individual blocks by ID. |
 
 Calendar relationships reuse the existing schedule endpoints. Migration 0003
 adds nullable `schedules.task_id` and a same-owner composite foreign key; existing
@@ -328,9 +326,18 @@ blocks are preserved unlinked. No links are inferred from titles. See the
 [calendar and task integration contract](calendar-task-integration.md).
 
 Deferred: a shared AI quota store for multi-instance deployments (the current
-limiter is process-local), write idempotency keys, a multi-block task-panel
-workflow, and live AI-quality evaluation. Automated verification uses fake
-providers and does not assess Gemini output quality.
+limiter is process-local), write idempotency keys, and live AI-quality evaluation.
+Automated verification uses fake providers and does not assess Gemini output quality.
+
+### Verification before a live user pilot
+
+- Run the integrated flow against a non-production API and database. Verify
+  registration, sign-in and sign-out, persistence after reload, task and schedule
+  mutations, and isolation between test accounts.
+- Assess live AI extraction on representative notes, photos, and text-layer PDFs
+  in a controlled test environment.
+- Open camera capture on a physical phone and check permission handling, photo
+  selection, and upload through to the draft review screen.
 
 Final focused verification on the disposable PostgreSQL 14.20 harness:
 `tests/test_migrations.py` (40 passed); calendar/task and schedule regressions

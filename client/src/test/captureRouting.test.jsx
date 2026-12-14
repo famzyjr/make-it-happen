@@ -117,24 +117,33 @@ describe("protected Capture integrations", () => {
     });
   });
 
-  it("keeps the TasksPanel Capture tab session-scoped and uses its captured session for conversion", async () => {
+  it("confirms a manual Capture draft with the active session and exposes the saved task in Calendar", async () => {
+    const savedTasks = [];
+    taskService.getTasks.mockImplementation(async () => [...savedTasks]);
+    taskService.createTask.mockImplementationOnce(async (task) => {
+      const saved = { ...task, id: "confirmed-task" };
+      savedTasks.push(saved);
+      return saved;
+    });
     localStorage.setItem(TOKEN_KEY, "token-A");
     renderApp("/dashboard");
 
     fireEvent.click(await screen.findByRole("button", { name: "Tasks panel" }));
-    const captureTab = await screen.findByRole("button", { name: "Capture" });
-    fireEvent.click(captureTab);
+    expect(screen.queryByRole("button", { name: "Capture" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("link", { name: "Capture" })[0]);
     fireEvent.change(screen.getByLabelText("What do you want to remember?"), {
-      target: { value: "Tab capture" },
+      target: { value: "Prepare the demo" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Capture item" }));
-    expect(screen.getByText("Tab capture")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add to tasks" }));
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save this task" }));
 
     await waitFor(() => expect(taskService.createTask).toHaveBeenCalledOnce());
     expect(taskService.createTask.mock.calls[0][1].token).toBe("token-A");
-    expect(screen.queryByText("Tab capture")).toBeNull();
+    await screen.findByText("1 task saved to My Tasks.");
+    fireEvent.click(screen.getAllByRole("link", { name: "Calendar" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Tasks panel" }));
+    expect(await screen.findByRole("link", { name: "Prepare the demo" })).toBeTruthy();
   });
 });
 
@@ -158,6 +167,24 @@ describe("frontend foundation routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+  });
+
+  it("returns the next account to Today after signing out from settings", async () => {
+    localStorage.setItem(TOKEN_KEY, "token-A");
+    authService.loginUser.mockResolvedValueOnce({
+      access_token: "token-B",
+      user: { id: "B", name: "Account B", email: "b@example.test" },
+    });
+    renderApp("/settings");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    const signIn = await screen.findByRole("button", { name: "Sign in" });
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "b@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Password1" } });
+    fireEvent.click(signIn);
+
+    expect(await screen.findByRole("heading", { name: "Today" })).toBeTruthy();
+    expect(authService.logoutUser).toHaveBeenCalledWith("token-A");
+    expect(localStorage.getItem(TOKEN_KEY)).toBe("token-B");
   });
 
   it("protects a task deep link and restores it after sign-in", async () => {

@@ -9,6 +9,7 @@ export default function ProtectedRoute() {
     authStatus,
     isAuthenticated,
     isLoading,
+    logoutStatus,
     retrySession,
     validationError,
   } = useAuth();
@@ -30,7 +31,7 @@ export default function ProtectedRoute() {
 
   if (!isAuthenticated) {
     return (
-      <Navigate to="/login" replace state={{ from: location }} />
+      <Navigate to="/login" replace state={logoutStatus ? null : { from: location }} />
     );
   }
 
