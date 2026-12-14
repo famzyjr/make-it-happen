@@ -73,7 +73,7 @@ function toBackendTask(task) {
   if ("subtasks" in task) {
     payload.subtasks = (task.subtasks || []).map((subtask) => ({
       title: subtask.title,
-      ...(subtask.estimatedMinutes !== undefined && subtask.estimatedMinutes !== ""
+      ...(subtask.estimatedMinutes !== undefined && subtask.estimatedMinutes !== "" && subtask.estimatedMinutes != null
         ? { estimated_minutes: Number(subtask.estimatedMinutes) }
         : {}),
     }));
