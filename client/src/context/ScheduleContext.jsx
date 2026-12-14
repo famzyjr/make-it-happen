@@ -33,6 +33,7 @@ export function ScheduleProvider({ children }) {
   const [isLoadingSchedules, setIsLoadingSchedules] = useState(true);
   const [scheduleError, setScheduleError] = useState("");
   const requestVersion = useRef(0);
+  const mutationVersion = useRef(0);
 
   const refreshSchedules = useCallback(async (signal) => {
     const requestSession = session;
@@ -40,7 +41,6 @@ export function ScheduleProvider({ children }) {
 
     if (!isSessionCurrent(requestSession)) return null;
 
-    setScheduleBlocks([]);
     setIsLoadingSchedules(true);
     setScheduleError("");
 
@@ -48,12 +48,15 @@ export function ScheduleProvider({ children }) {
       requestVersion.current === version && isSessionCurrent(requestSession);
 
     try {
-      const schedules = await getSchedules(
-        requestSession,
-        combinedSignal(requestSession, signal)
-      );
-
-      if (!isCurrentRequest()) return null;
+      const requestSignal = combinedSignal(requestSession, signal);
+      let schedules;
+      let readVersion;
+      // A read started before a successful write may contain an older snapshot.
+      do {
+        readVersion = mutationVersion.current;
+        schedules = await getSchedules(requestSession, requestSignal);
+        if (!isCurrentRequest()) return null;
+      } while (readVersion !== mutationVersion.current);
       setScheduleBlocks(schedules);
       return schedules;
     } catch (error) {
@@ -85,54 +88,63 @@ export function ScheduleProvider({ children }) {
     return session;
   }
 
-  async function runMutation(request, apply, fallbackMessage) {
+  async function runMutation(request, apply, fallbackMessage, options) {
     const requestSession = requireCurrentSession();
-    setScheduleError("");
+    if (!options?.throwOnError) setScheduleError("");
 
     try {
       const result = await request(requestSession);
       if (!isSessionCurrent(requestSession)) return { ok: false, value: null };
+      mutationVersion.current += 1;
       apply(result);
       return { ok: true, value: result };
     } catch (error) {
       if (!isSessionCurrent(requestSession)) return { ok: false, value: null };
+      if (options?.throwOnError) throw error;
       setScheduleError(error.message || fallbackMessage);
       return { ok: false, value: null };
     }
   }
 
-  function addScheduleBlock(block) {
+  function addScheduleBlock(block, options) {
     return runMutation(
       (requestSession) => createSchedule(block, requestSession),
-      (created) => setScheduleBlocks((current) => [...current, created]),
-      "Unable to save this event."
+      (created) => setScheduleBlocks((current) => [...current.filter((block) => block.id !== created.id), created]),
+      "Unable to save this event.",
+      options
     ).then((result) => result.ok ? result.value : null);
   }
 
-  function addScheduleBlocks(blocks) {
+  function addScheduleBlocks(blocks, options) {
     return runMutation(
       (requestSession) => approveScheduleProposal(blocks, requestSession),
-      (created) => setScheduleBlocks((current) => [...current, ...created]),
-      "Unable to approve this schedule."
+      (created) => {
+        const ids = new Set(created.map((block) => block.id));
+        setScheduleBlocks((current) => [...current.filter((block) => !ids.has(block.id)), ...created]);
+      },
+      "Unable to approve this schedule.",
+      options
     ).then((result) => result.ok ? result.value : null);
   }
 
-  function updateScheduleBlock(id, updates) {
+  function updateScheduleBlock(id, updates, options) {
     return runMutation(
       (requestSession) => updateSchedule(id, updates, requestSession),
       (updated) =>
         setScheduleBlocks((current) =>
           current.map((block) => (block.id === id ? updated : block))
         ),
-      "Unable to update this event."
+      "Unable to update this event.",
+      options
     ).then((result) => result.ok ? result.value : null);
   }
 
-  async function deleteScheduleBlock(id) {
+  async function deleteScheduleBlock(id, options) {
     const result = await runMutation(
       (requestSession) => deleteSchedule(id, requestSession),
       () => setScheduleBlocks((current) => current.filter((block) => block.id !== id)),
-      "Unable to delete this event."
+      "Unable to delete this event.",
+      options
     );
 
     return result.ok;

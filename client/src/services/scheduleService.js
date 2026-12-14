@@ -1,6 +1,10 @@
 import { apiRequest } from "./api";
 
 function mapSchedule(schedule) {
+  const fields = ["id", "title", "date", "start_time", "end_time", "category"];
+  if (fields.some((field) => typeof schedule?.[field] !== "string")) {
+    throw new Error("The server returned an incomplete calendar block.");
+  }
   return {
     id: schedule.id,
     title: schedule.title,
@@ -33,7 +37,10 @@ function toApiSchedule(schedule) {
 
 export async function getSchedules(session, signal) {
   const result = await apiRequest("/api/schedules", { session, signal });
-  return (result.items || []).map(mapSchedule);
+  if (!Array.isArray(result?.items)) {
+    throw new Error("The server returned an incomplete calendar.");
+  }
+  return result.items.map(mapSchedule);
 }
 
 export async function createSchedule(schedule, session, signal) {
@@ -54,8 +61,8 @@ export async function approveScheduleProposal(items, session, signal) {
       items: items.map((item) => ({
         title: item.title,
         date: item.date,
-        start_time: item.start_time,
-        end_time: item.end_time,
+        start_time: item.startTime ?? item.start_time,
+        end_time: item.endTime ?? item.end_time,
         category: item.category || "Personal",
         ...("taskId" in item || "task_id" in item
           ? { task_id: item.taskId ?? item.task_id ?? null }
@@ -66,7 +73,10 @@ export async function approveScheduleProposal(items, session, signal) {
     signal,
   });
 
-  return (result.items || []).map(mapSchedule);
+  if (!Array.isArray(result?.items) || result.items.length !== items.length) {
+    throw new Error("The server did not confirm all approved blocks.");
+  }
+  return result.items.map(mapSchedule);
 }
 
 export async function updateSchedule(id, updates, session, signal) {

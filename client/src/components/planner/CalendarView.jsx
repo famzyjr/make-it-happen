@@ -1,456 +1,179 @@
-
-import { useMemo } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  CalendarDays,
-} from "lucide-react";
-
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { useSchedule } from "../../context/ScheduleContext";
 import { useTasks } from "../../context/TaskContext";
+import { EmptyState, ErrorState, Feedback, LoadingState } from "../ui/Feedback";
+import { Button, Card } from "../ui/Primitives";
+import { addDays, byStart, dateKey, formatDate, humanDate, interval, weekStarting } from "./calendarDates";
 
-const views = ["Day", "Week", "Month"];
+const weekOffsets = [0, 1, 2, 3, 4, 5, 6];
+const dayLabel = { weekday: "short" };
+const monthDay = { month: "short", day: "numeric" };
 
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function getDateKey(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function formatDate(date, options) {
-  return new Intl.DateTimeFormat("en", options).format(date);
-}
-
-function getWeekDates(date) {
-  const start = new Date(date);
-  start.setDate(start.getDate() - start.getDay());
-  start.setHours(0, 0, 0, 0);
-
-  return Array.from({ length: 7 }, (_, index) => {
-    const current = new Date(start);
-    current.setDate(start.getDate() + index);
-    return current;
-  });
-}
-
-// Generate all 42 dates displayed in the month calendar.
-function getMonthDates(date) {
-  const firstDay = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    1
+function EventButton({ block, taskTitle, onEdit }) {
+  const title = taskTitle || block.title;
+  const linked = Boolean(block.taskId);
+  const kind = linked ? "Work session" : "Event";
+  return (
+    <li className="min-w-0">
+      <button type="button" onClick={() => onEdit(block)}
+        aria-label={`Edit ${title}, ${humanDate(block.date)}, ${interval(block)}`}
+        className={`flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-xl border border-s-4 p-2.5 text-start text-ink transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none ${linked
+          ? "border-line border-s-primary bg-soft-green hover:bg-green-100"
+          : "border-line border-s-info bg-blue-50 hover:bg-blue-100"}`}>
+        <span className={`text-xs font-semibold ${linked ? "text-primary" : "text-blue-800"}`}>{kind}</span>
+        <span className="text-sm font-semibold wrap-anywhere">{title}</span>
+        <span className="text-xs tabular-nums wrap-anywhere">{interval(block)}</span>
+        <span className="text-xs wrap-anywhere">{block.category}</span>
+      </button>
+    </li>
   );
-
-  const start = new Date(firstDay);
-  start.setDate(start.getDate() - start.getDay());
-  start.setHours(0, 0, 0, 0);
-
-  return Array.from({ length: 42 }, (_, index) => {
-    const current = new Date(start);
-    current.setDate(start.getDate() + index);
-    return current;
-  });
 }
 
-function getBlockPosition(block) {
-  const [hours, minutes] = (block.startTime || "09:00")
-    .split(":")
-    .map(Number);
-
-  const [endHours, endMinutes] = (block.endTime || "10:00")
-    .split(":")
-    .map(Number);
-
-  const start = hours * 60 + minutes;
-  const end = endHours * 60 + endMinutes;
-
-  return {
-    top: `${Math.max(0, (start - 480) / 60) * 64}px`,
-    height: `${Math.max(56, ((end - start) / 60) * 64)}px`,
-  };
-}
-
-// Return different styles depending on the event type.
-function getBlockStyles(block) {
-  switch (block.type) {
-    case "task":
-      return {
-        card: "border-emerald-200 bg-emerald-50",
-        title: "text-emerald-950",
-        time: "text-emerald-700",
-      };
-
-    case "meeting":
-      return {
-        card: "border-blue-200 bg-blue-50",
-        title: "text-blue-950",
-        time: "text-blue-700",
-      };
-
-    default:
-      return {
-        card: "border-violet-200 bg-violet-50",
-        title: "text-violet-950",
-        time: "text-violet-700",
-      };
+export default function CalendarView({ currentDate, setCurrentDate, view, setView, onEdit, onAdd }) {
+  const { scheduleBlocks, isLoadingSchedules, scheduleError, refreshSchedules } = useSchedule();
+  const { tasks, taskError, refreshTasks } = useTasks();
+  const today = dateKey();
+  const selected = dateKey(currentDate);
+  const weekStart = weekStarting(currentDate);
+  const week = weekOffsets.map((offset) => addDays(weekStart, offset));
+  const firstOfMonth = new Date(currentDate);
+  firstOfMonth.setDate(1);
+  const monthStart = weekStarting(firstOfMonth);
+  const month = Array.from({ length: 42 }, (_, index) => addDays(monthStart, index));
+  const taskTitles = new Map(tasks.map((task) => [task.id, task.title]));
+  const byDate = new Map();
+  for (const block of [...scheduleBlocks].sort(byStart)) {
+    if (!byDate.has(block.date)) byDate.set(block.date, []);
+    byDate.get(block.date).push(block);
   }
-}
 
-export default function CalendarView({
-  currentDate,
-  setCurrentDate,
-  activeView,
-  setActiveView,
-}) {
-  const { scheduleBlocks } = useSchedule();
-  const { tasks } = useTasks();
-  const taskTitles = useMemo(
-    () => new Map(tasks.map((task) => [task.id, task.title])),
-    [tasks]
-  );
-  const getBlockTitle = (block) =>
-    (block.taskId && taskTitles.get(block.taskId)) || block.title;
+  const periodLabel = view === "Month"
+    ? formatDate(currentDate, { month: "long", year: "numeric" })
+    : view === "Week"
+      ? `${formatDate(week[0], monthDay)} – ${formatDate(week[6], { ...monthDay, year: "numeric" })}`
+      : humanDate(selected);
+  const period = { Day: "day", Week: "week", Month: "month" }[view];
+  const dailyBlocks = byDate.get(selected) ?? [];
+  const weekIsEmpty = week.every((day) => !byDate.has(dateKey(day)));
 
-  const weekDates = getWeekDates(currentDate);
-
-  const visibleDates =
-    activeView === "Day"
-      ? [currentDate]
-      : weekDates;
-
-  const monthDates = getMonthDates(currentDate);
-
-  function navigateDate(direction) {
-    const next = new Date(currentDate);
-
-    if (activeView === "Day") {
-      next.setDate(next.getDate() + direction);
-    } else if (activeView === "Month") {
-      next.setDate(1);
+  function navigate(direction) {
+    if (view === "Month") {
+      const next = new Date(firstOfMonth);
       next.setMonth(next.getMonth() + direction);
+      setCurrentDate(next);
     } else {
-      next.setDate(next.getDate() + direction * 7);
+      setCurrentDate(addDays(currentDate, direction * (view === "Week" ? 7 : 1)));
     }
-
-    setCurrentDate(next);
   }
 
-  function getBlocksForDate(date) {
-    const key = getDateKey(date);
-
-    return scheduleBlocks
-      .filter((block) => block.date === key)
-      .sort((a, b) =>
-        (a.startTime || "").localeCompare(b.startTime || "")
-      );
+  function eventList(blocks) {
+    return <ul className="grid min-w-0 content-start gap-2">
+      {blocks.map((block) => <EventButton key={block.id} block={block} taskTitle={taskTitles.get(block.taskId)} onEdit={onEdit} />)}
+    </ul>;
   }
 
-  const dateLabel =
-    activeView === "Month"
-      ? formatDate(currentDate, {
-          month: "long",
-          year: "numeric",
-        })
-      : activeView === "Day"
-        ? formatDate(currentDate, {
-            weekday: "long",
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-          })
-        : `${formatDate(weekDates[0], {
-            day: "numeric",
-            month: "short",
-          })} – ${formatDate(weekDates[6], {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          })}`;
+  function dayButton(day, monthCell = false) {
+    const key = dateKey(day);
+    const active = selected === key;
+    const count = byDate.get(key)?.length ?? 0;
+    return (
+      <button key={key} type="button"
+        aria-label={monthCell ? `${humanDate(key)}, ${count} ${count === 1 ? "block" : "blocks"}` : humanDate(key)}
+        aria-current={today === key ? "date" : undefined} aria-pressed={active}
+        onClick={() => {
+          setCurrentDate(day);
+          if (monthCell) setView("Day");
+        }}
+        className={`flex min-h-11 min-w-0 flex-col items-center justify-center rounded-xl px-0.5 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none ${active
+          ? "bg-primary text-white"
+          : today === key ? "bg-soft-green text-primary" : "text-ink hover:bg-page"}`}>
+        <span className={monthCell ? "min-[370px]:hidden" : ""}>{formatDate(day, dayLabel)}</span>
+        <strong className="text-sm tabular-nums">{day.getDate()}</strong>
+        {monthCell && count > 0 && <span className="tabular-nums">{count}</span>}
+      </button>
+    );
+  }
+
+  const initialLoad = isLoadingSchedules && !scheduleBlocks.length;
+  const failedRead = scheduleError && !scheduleBlocks.length;
 
   return (
-    <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
-      {/* CALENDAR HEADER */}
-      <div className="flex flex-col gap-4 border-b border-slate-100 px-4 py-4 sm:px-5">
-
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-semibold text-slate-900">
-              Your schedule
-            </h2>
-
-            <p className="mt-1 text-xs text-slate-500">
-              Scheduled activities and commitments
-            </p>
-          </div>
-
-          <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <CalendarDays size={19} aria-hidden="true" />
-          </div>
-        </div>
-
-        {/* CALENDAR CONTROLS */}
+    <section aria-label="Calendar schedule" className="space-y-4">
+      <Card className="p-3 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCurrentDate(new Date())}
-              className="min-h-11 min-w-11 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-            >
-              Today
-            </button>
-
-            <div className="flex min-w-0 items-center rounded-lg border border-slate-200 p-1">
-              <button
-                type="button"
-                onClick={() => navigateDate(-1)}
-                aria-label="Previous date range"
-                className="grid size-11 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
-              >
-                <ChevronLeft size={17} aria-hidden="true" />
-              </button>
-
-              <span className="min-w-0 px-2 text-center text-xs sm:min-w-32 font-semibold text-slate-800">
-                {dateLabel}
-              </span>
-
-              <button
-                type="button"
-                onClick={() => navigateDate(1)}
-                aria-label="Next date range"
-                className="grid size-11 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"
-              >
-                <ChevronRight size={17} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex rounded-lg border border-slate-200 p-1">
-            {views.map((view) => (
-              <button
-                key={view}
-                type="button"
-                onClick={() => setActiveView(view)}
-                aria-pressed={activeView === view}
-                className={`min-h-11 min-w-11 rounded-md px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
-                  activeView === view
-                    ? "bg-emerald-700 text-white"
-                    : "text-slate-600 hover:bg-emerald-50"
-                }`}
-              >
-                {view}
-              </button>
-            ))}
+          <h2 className="text-lg font-bold text-ink sm:text-xl" aria-live="polite">{periodLabel}</h2>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Date navigation">
+            <Button variant="secondary" className="ui-icon-button" aria-label={`Previous ${period}`} onClick={() => navigate(-1)}>
+              <ChevronLeft size={18} aria-hidden="true" />
+            </Button>
+            <Button variant="secondary" onClick={() => setCurrentDate(new Date())}>Today</Button>
+            <Button variant="secondary" className="ui-icon-button" aria-label={`Next ${period}`} onClick={() => navigate(1)}>
+              <ChevronRight size={18} aria-hidden="true" />
+            </Button>
           </div>
         </div>
-      </div>
-
-      {/* MONTH VIEW */}
-      {activeView === "Month" ? (
-        <div className="overflow-x-auto">
-          <div className="min-w-[700px]">
-
-            {/* WEEKDAY HEADINGS */}
-            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/70">
-              {weekdays.map((day) => (
-                <div
-                  key={day}
-                  className="border-r border-slate-100 px-2 py-3 text-center text-xs font-semibold text-slate-500 last:border-r-0"
-                >
-                  {day}
-                </div>
-              ))}
-            </div>
-
-            {/* MONTH DATE CELLS */}
-            <div className="grid grid-cols-7">
-              {monthDates.map((date) => {
-                const isToday =
-                  getDateKey(date) === getDateKey(new Date());
-
-                const isCurrentMonth =
-                  date.getMonth() === currentDate.getMonth();
-
-                const blocks = getBlocksForDate(date);
-
-                return (
-                  <div
-                    key={getDateKey(date)}
-                    className={`min-h-32 border-b border-r border-slate-100 p-2 last:border-r-0 ${
-                      isCurrentMonth ? "bg-white" : "bg-slate-50/60"
-                    }`}
-                  >
-                    {/* DATE NUMBER */}
-                    <div className="mb-2 flex justify-end">
-                      <span
-                        className={`flex size-7 items-center justify-center rounded-full text-xs font-semibold ${
-                          isToday
-                            ? "bg-emerald-700 text-white"
-                            : isCurrentMonth
-                              ? "text-slate-700"
-                              : "text-slate-400"
-                        }`}
-                      >
-                        {date.getDate()}
-                      </span>
-                    </div>
-
-                    {/* SCHEDULED ACTIVITIES */}
-                    <div className="space-y-1">
-                      {blocks.slice(0, 3).map((block) => {
-                        const styles = getBlockStyles(block);
-
-                        return (
-                          <div
-                            key={block.id}
-                            title={`${getBlockTitle(block)} (${block.startTime} – ${block.endTime})`}
-                            className={`overflow-hidden rounded-md border px-1.5 py-1 ${styles.card}`}
-                          >
-                            <p className={`truncate text-[10px] font-semibold ${styles.title}`}>
-                              {getBlockTitle(block)}
-                            </p>
-
-                            <p className={`truncate text-[9px] ${styles.time}`}>
-                              {block.startTime} – {block.endTime}
-                            </p>
-                          </div>
-                        );
-                      })}
-
-                      {blocks.length > 3 && (
-                        <p className="px-1 text-[10px] font-medium text-slate-500">
-                          +{blocks.length - 3} more
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        <div className="mt-3 flex flex-wrap gap-1 border-t border-line pt-3" role="group" aria-label="Calendar view">
+          {["Day", "Week", "Month"].map((option) => (
+            <Button key={option} variant={option === view ? "secondary" : "ghost"}
+              aria-pressed={option === view} onClick={() => setView(option)}>{option}</Button>
+          ))}
         </div>
-      ) : (
-        /* DAY AND WEEK VIEWS */
-        <div className="overflow-x-auto">
-          <div
-            className="w-max min-w-full"
-            style={{
-              display: "grid",
-              gridTemplateColumns: `64px repeat(${visibleDates.length}, minmax(140px, 1fr))`,
-            }}
-          >
-            <div className="border-b border-slate-100 bg-slate-50/70 p-3" />
+        {view === "Day" && (
+          <div className="mt-3 grid grid-cols-4 min-[370px]:grid-cols-7 sm:gap-2" role="group" aria-label="Days of this week">
+            {week.map((day) => dayButton(day))}
+          </div>
+        )}
+      </Card>
 
-            {/* DATE HEADINGS */}
-            {visibleDates.map((date) => {
-              const isToday =
-                getDateKey(date) === getDateKey(new Date());
-
-              return (
-                <div
-                  key={getDateKey(date)}
-                  className={`border-b border-l border-slate-100 px-2 py-3 text-center ${
-                    isToday ? "bg-emerald-50/60" : "bg-white"
-                  }`}
-                >
-                  <p className="text-xs font-medium text-slate-500">
-                    {formatDate(date, { weekday: "short" })}
-                  </p>
-
-                  <p
-                    className={`mx-auto mt-1 flex size-8 items-center justify-center rounded-full text-sm font-semibold ${
-                      isToday
-                        ? "bg-emerald-700 text-white"
-                        : "text-slate-800"
-                    }`}
-                  >
-                    {date.getDate()}
-                  </p>
-                </div>
-              );
-            })}
-
-            {/* TIME LABELS */}
-            <div>
-              {Array.from({ length: 12 }, (_, index) => (
-                <div
-                  key={index}
-                  className="h-16 border-b border-slate-100 bg-slate-50/40 pr-2 pt-1 text-right text-[11px] text-slate-400"
-                >
-                  {`${String(index + 8).padStart(2, "0")}:00`}
-                </div>
-              ))}
-            </div>
-
-            {/* SCHEDULE COLUMNS */}
-            {visibleDates.map((date) => (
-              <div
-                key={getDateKey(date)}
-                className="relative min-w-0 border-l border-slate-100"
-              >
-                {Array.from({ length: 12 }, (_, index) => (
-                  <div
-                    key={index}
-                    className="h-16 border-b border-slate-100"
-                  />
-                ))}
-
-                {getBlocksForDate(date).map((block) => {
-                  const styles = getBlockStyles(block);
-
+      {taskError && <Feedback tone="warning">
+        <span>Current task titles are unavailable. Saved titles are shown.</span>
+        <Button variant="ghost" onClick={() => void refreshTasks()}>Retry tasks</Button>
+      </Feedback>}
+      {scheduleError && !failedRead && <Feedback tone="warning">
+        <span>Could not refresh the calendar. The last loaded schedule is shown.</span>
+        <Button variant="ghost" onClick={() => void refreshSchedules()}>Retry calendar</Button>
+      </Feedback>}
+      {initialLoad ? <Card><LoadingState>Loading calendar…</LoadingState></Card>
+        : failedRead ? <ErrorState onRetry={() => void refreshSchedules()}>Could not load your calendar.</ErrorState>
+        : view === "Month" ? (
+          <Card className="grid grid-cols-4 gap-0.5 p-2 min-[370px]:grid-cols-7 sm:gap-2 sm:p-4">
+            {week.map((day) => <span key={dateKey(day)} className="hidden pb-1 text-center text-xs font-semibold text-muted min-[370px]:block">{formatDate(day, dayLabel)}</span>)}
+            {month.map((day) => <div key={dateKey(day)} className={`grid min-w-0 ${day.getMonth() !== currentDate.getMonth() ? "bg-page" : ""}`}>
+              {dayButton(day, true)}
+            </div>)}
+          </Card>
+        ) : view === "Week" ? (
+          weekIsEmpty ? <EmptyState icon={CalendarDays} title="This week is clear" description="Add an event or make time for a task."
+            action={<Button variant="secondary" onClick={() => onAdd(selected)}>Add a block</Button>} />
+            : (
+              <div className="grid min-w-0 gap-2 min-[1152px]:grid-cols-7" aria-label="Weekly agenda">
+                {week.map((day) => {
+                  const key = dateKey(day);
+                  const blocks = byDate.get(key) ?? [];
                   return (
-                    <article
-                      key={block.id}
-                      className={`absolute left-1 right-1 overflow-hidden rounded-lg border p-2 shadow-sm ${styles.card}`}
-                      style={getBlockPosition(block)}
-                    >
-                      <p className={`truncate text-xs font-semibold ${styles.title}`}>
-                        {getBlockTitle(block)}
-                      </p>
-
-                      <p className={`mt-1 whitespace-nowrap text-[10px] font-medium ${styles.time}`}>
-                        {block.startTime} – {block.endTime}
-                      </p>
-                    </article>
+                    <Card as="section" key={key} aria-label={humanDate(key)}
+                      className={`min-w-0 p-2.5 min-[1152px]:min-h-72 ${key === today ? "border-primary" : ""}`}>
+                      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 border-b border-line pb-2">
+                        <h3 className="text-sm font-bold text-ink">
+                          {formatDate(day, { ...dayLabel, ...monthDay })}
+                        </h3>
+                        {key === today && <span className="text-xs font-semibold text-primary">Today</span>}
+                      </div>
+                      {blocks.length ? eventList(blocks) : <p className="py-1 text-xs text-muted">No blocks</p>}
+                    </Card>
                   );
                 })}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* EVENT LEGEND */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="size-2.5 rounded-full bg-emerald-500" />
-          <span className="text-xs text-slate-600">Tasks</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="size-2.5 rounded-full bg-blue-500" />
-          <span className="text-xs text-slate-600">Meetings</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="size-2.5 rounded-full bg-violet-500" />
-          <span className="text-xs text-slate-600">Other activities</span>
-        </div>
-      </div>
-
-      {/* EMPTY STATE */}
-      {scheduleBlocks.length === 0 && (
-        <div className="border-t border-slate-100 bg-emerald-50/30 px-5 py-4">
-          <p className="text-sm text-slate-600">
-            Your calendar is empty. Use your AI Organiser to plan your first activity.
-          </p>
-        </div>
-      )}
+            )
+        ) : dailyBlocks.length ? (
+          <Card as="section" aria-label="Daily agenda" className="p-3 sm:p-5">
+            <h3 className="mb-3 text-sm font-semibold text-ink">Agenda</h3>
+            {eventList(dailyBlocks)}
+          </Card>
+        ) : (
+          <EmptyState icon={CalendarDays} title="This day is clear" description="Add an event or make time for a task."
+            action={<Button variant="secondary" onClick={() => onAdd(selected)}>Add a block</Button>} />
+        )}
     </section>
   );
 }

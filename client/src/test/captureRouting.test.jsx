@@ -111,14 +111,17 @@ describe("protected Capture integrations", () => {
     renderApp("/capture");
 
     expect(await screen.findByLabelText("What do you want to remember?")).toBeTruthy();
-    expect(taskService.getTasks.mock.calls.some(([session]) => session.token === "token-A")).toBe(true);
-    expect(scheduleService.getSchedules.mock.calls.some(([session]) => session.token === "token-A")).toBe(true);
+    await waitFor(() => {
+      expect(taskService.getTasks.mock.calls.some(([session]) => session.token === "token-A")).toBe(true);
+      expect(scheduleService.getSchedules.mock.calls.some(([session]) => session.token === "token-A")).toBe(true);
+    });
   });
 
   it("keeps the TasksPanel Capture tab session-scoped and uses its captured session for conversion", async () => {
     localStorage.setItem(TOKEN_KEY, "token-A");
     renderApp("/dashboard");
 
+    fireEvent.click(await screen.findByRole("button", { name: "Tasks panel" }));
     const captureTab = await screen.findByRole("button", { name: "Capture" });
     fireEvent.click(captureTab);
     fireEvent.change(screen.getByLabelText("What do you want to remember?"), {

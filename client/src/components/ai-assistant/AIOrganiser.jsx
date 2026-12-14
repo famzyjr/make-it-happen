@@ -1,453 +1,204 @@
-
-import { useState } from "react";
-import {
-  AlertCircle,
-  CalendarDays,
-  CheckCircle2,
-  Clock3,
-  LoaderCircle,
-  Send,
-  Sparkles,
-} from "lucide-react";
-
-import { generateScheduleProposal } from "../../services/aiService";
-import { useSchedule } from "../../context/ScheduleContext";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+import { useSchedule } from "../../context/ScheduleContext";
+import { useTasks } from "../../context/TaskContext";
+import { generateScheduleProposal } from "../../services/aiService";
 import { isSessionCurrent } from "../../services/sessionUtils";
+import { humanDate, interval } from "../planner/calendarDates";
+import ScheduleFields from "../planner/ScheduleFields";
+import { scheduleFields, validateSchedule } from "../planner/scheduleDraft";
+import { useScheduleWrite } from "../planner/useScheduleWrite";
+import { Feedback, LoadingState } from "../ui/Feedback";
+import Modal from "../ui/Modal";
+import { Button, Card, FormControl } from "../ui/Primitives";
 
-const WELCOME_MESSAGE = {
-  id: "welcome",
-  role: "assistant",
-  content:
-    "Hi! Tell me what you want to accomplish, and I'll create a schedule proposal using your tasks and existing calendar commitments.",
-};
-
-function createMessage(role, content) {
-  return {
-    id: crypto.randomUUID(),
-    role,
-    content,
-  };
-}
-
-function formatDate(dateString) {
-  const [year, month, day] = dateString.split("-").map(Number);
-
-  return new Date(year, month - 1, day).toLocaleDateString(
-    undefined,
-    {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-    }
-  );
-}
-
-function formatTime(time) {
-  const [hours, minutes] = time.split(":").map(Number);
-
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(2000, 0, 1, hours, minutes));
-}
-
-function getErrorMessage(error) {
-  if (error.status === 401) {
-    return "Your session may have expired. Please sign in again.";
-  }
-
-  if (error.status === 429) {
-    return "You've reached the AI suggestion limit. Please wait before trying again.";
-  }
-
-  if (error.status === 503) {
-    return (
-      error.message ||
-      "The AI service is temporarily unavailable. Please try again later."
-    );
-  }
-
-  if (error.status === 504) {
-    return "The AI request took too long. Your goal is still available; please try again.";
-  }
-
-  return error.message || "Something went wrong. Please try again.";
-}
-
-export default function AIOrganiser() {
+export default function AIOrganiser({ open, onClose, onSaved }) {
   const { session } = useAuth();
-  const { addScheduleBlocks } = useSchedule();
-
-  const [assistantMessage, setAssistantMessage] = useState("");
-  const [messages, setMessages] = useState([WELCOME_MESSAGE]);
+  const { tasks, taskError, refreshTasks } = useTasks();
+  const { isLoadingSchedules, scheduleError, refreshSchedules } = useSchedule();
+  const { pending, error, needsCheck, write } = useScheduleWrite();
+  const [goal, setGoal] = useState("");
+  const [days, setDays] = useState("5");
   const [proposal, setProposal] = useState(null);
-  const [isApproved, setIsApproved] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [validation, setValidation] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const proposalRequest = useRef(null);
+  const reviewRef = useRef(null);
+  const reviewing = Boolean(proposal);
 
-  function addMessage(role, content) {
-    setMessages((current) => [
-      ...current,
-      createMessage(role, content),
-    ]);
-  }
+  useLayoutEffect(() => {
+    if (open && reviewing) reviewRef.current?.focus();
+  }, [open, reviewing]);
 
-  async function handleSubmit(event) {
+  useEffect(() => () => proposalRequest.current?.abort(), []);
+
+  async function generate(event) {
     event.preventDefault();
-
-    const goal = assistantMessage.trim();
-
-    if (!goal || loading || isApproving || !isSessionCurrent(session)) return;
-
-    const requestSession = session;
-    addMessage("user", goal);
-    setAssistantMessage("");
-    setProposal(null);
-    setIsApproved(false);
-    setErrorMessage("");
-    setLoading(true);
-
-    try {
-      const result = await generateScheduleProposal(requestSession, {
-        goal,
-        planningDays: 5,
-      });
-
-      if (!isSessionCurrent(requestSession)) return;
-      setProposal(result);
-
-      if (result.items?.length) {
-        addMessage(
-          "assistant",
-          `I've prepared ${result.items.length} suggested calendar event${result.items.length === 1 ? "" : "s"}. Review the proposal below. Nothing has been saved yet.`
-        );
-      } else {
-        addMessage(
-          "assistant",
-          "I couldn't find any suitable calendar events for that request. Try describing your goal in more detail."
-        );
-      }
-    } catch (error) {
-      if (!isSessionCurrent(requestSession)) return;
-      const message = getErrorMessage(error);
-
-      setErrorMessage(message);
-      addMessage("assistant", message);
-    } finally {
-      if (isSessionCurrent(requestSession)) setLoading(false);
-    }
-  }
-
-  async function handleApprove() {
-    if (
-      !proposal?.items?.length ||
-      isApproving ||
-      isApproved
-    ) {
+    if (proposalRequest.current || !isSessionCurrent(session)) return;
+    const objective = goal.trim();
+    if (objective.length < 3) {
+      setValidation("Describe your goal in at least three characters.");
       return;
     }
-
-    if (!isSessionCurrent(session)) return;
-    const requestSession = session;
-    setIsApproving(true);
-    setErrorMessage("");
-
+    const request = new AbortController();
+    proposalRequest.current = request;
+    setGenerating(true);
+    setValidation("");
+    const current = () => !request.signal.aborted && isSessionCurrent(session);
     try {
-      const savedBlocks = await addScheduleBlocks(proposal.items);
-      if (!isSessionCurrent(requestSession)) return;
-
-      if (!savedBlocks) {
-        setErrorMessage(
-          "Unable to save your proposed schedule. Please check your connection and try again."
-        );
-        return;
-      }
-
-      setIsApproved(true);
-
-      addMessage(
-        "assistant",
-        `Your schedule has been saved successfully! ${savedBlocks.length} event${savedBlocks.length === 1 ? " is" : "s are"} now in your calendar.`
+      const result = await generateScheduleProposal(
+        session,
+        { goal: objective, planningDays: Number(days) },
+        AbortSignal.any([session.signal, request.signal])
       );
-    } catch (error) {
-      if (isSessionCurrent(requestSession)) {
-        setErrorMessage(getErrorMessage(error));
+      if (!current()) return;
+      setProposal({
+        warnings: result.warnings ?? [],
+        rows: result.items.map((item, index) => ({
+          id: index,
+          selected: false,
+          value: {
+            title: item.title,
+            date: item.date,
+            startTime: item.start_time,
+            endTime: item.end_time,
+            category: item.category || "Personal",
+            taskId: null,
+          },
+        })),
+      });
+    } catch (failure) {
+      if (current()) {
+        setValidation(failure.status === 429
+          ? "You’ve reached the planning limit. Wait before requesting another proposal."
+          : failure.message || "Could not generate a schedule. Try again.");
       }
     } finally {
-      if (isSessionCurrent(requestSession)) setIsApproving(false);
+      if (proposalRequest.current === request) proposalRequest.current = null;
+      if (current()) setGenerating(false);
     }
   }
 
+  function updateRow(id, changes) {
+    setProposal((current) => ({
+      ...current,
+      rows: current.rows.map((row) => row.id === id ? { ...row, ...changes } : row),
+    }));
+  }
+
+  async function approve() {
+    setValidation("");
+    const selected = proposal.rows.filter((row) => row.selected);
+    const items = selected.map((row) => scheduleFields(row.value));
+    for (const [index, item] of items.entries()) {
+      const issue = validateSchedule(item);
+      if (issue) {
+        setEditing(selected[index].id);
+        setValidation(issue);
+        return;
+      }
+    }
+    if (items.length || needsCheck) {
+      const finished = await write(needsCheck ? undefined : { kind: "batch", items });
+      if (finished) {
+        const saved = new Set(selected.map((row) => row.id));
+        setEditing(null);
+        setProposal((current) => {
+          const rows = current.rows.filter((row) => !saved.has(row.id));
+          return rows.length ? { ...current, rows } : null;
+        });
+        onSaved?.(finished.items);
+        onClose();
+      }
+    }
+  }
+
+  const selectedCount = proposal?.rows.filter((row) => row.selected).length ?? 0;
+  const locked = pending || needsCheck;
   return (
-    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white shadow-none">
-
-      {/* HEADER */}
-      <div className="flex items-center gap-3 border-b border-slate-100 bg-emerald-50/50 p-5">
-        <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-emerald-700 text-white">
-          <Sparkles size={21} aria-hidden="true" />
-        </div>
-
-        <div className="min-w-0">
-          <h2 className="font-semibold text-slate-900">
-            AI Organiser
-          </h2>
-
-          <p className="text-xs text-slate-500">
-            Your personal planning assistant
-          </p>
-        </div>
-
-        <span className="ml-auto flex items-center gap-1.5 text-xs text-emerald-700">
-          <span
-            className="size-2 rounded-full bg-emerald-500"
-            aria-hidden="true"
-          />
-          AI powered
-        </span>
-      </div>
-
-      {/* CONVERSATION */}
-      <div
-        className="flex flex-1 flex-col gap-4 overflow-y-auto p-5"
-        role="log"
-        aria-label="AI Organiser conversation"
-        aria-live="polite"
-        aria-relevant="additions text"
-      >
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={`flex ${
-              message.role === "user"
-                ? "justify-end"
-                : "justify-start"
-            }`}
-          >
-            <div
-              className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-6 ${
-                message.role === "user"
-                  ? "rounded-br-md bg-emerald-700 text-white"
-                  : "rounded-bl-md bg-slate-100 text-slate-700"
-              }`}
-            >
-              {message.role === "assistant" && (
-                <div className="mb-2 flex items-center gap-2 text-emerald-700">
-                  <Sparkles size={14} aria-hidden="true" />
-                  <span className="text-xs font-semibold">
-                    AI Organiser
-                  </span>
-                </div>
-              )}
-
-              <p>{message.content}</p>
-            </div>
-          </div>
-        ))}
-
-        {/* AI LOADING */}
-        {loading && (
-          <div
-            className="flex items-center gap-2 text-sm text-slate-500"
-            role="status"
-            aria-live="polite"
-          >
-            <LoaderCircle
-              size={17}
-              className="animate-spin text-emerald-700"
-              aria-hidden="true"
-            />
-            Gemini is organising your schedule...
-          </div>
-        )}
-
-        {/* APPROVAL LOADING */}
-        {isApproving && (
-          <div
-            className="flex items-center gap-2 text-sm text-slate-500"
-            role="status"
-            aria-live="polite"
-          >
-            <LoaderCircle
-              size={17}
-              className="animate-spin text-emerald-700"
-              aria-hidden="true"
-            />
-            Saving your proposed events...
-          </div>
-        )}
-
-        {/* ERROR DETAILS */}
-        {errorMessage && (
-          <div
-            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-            role="alert"
-          >
-            <AlertCircle
-              size={17}
-              className="mt-0.5 shrink-0"
-              aria-hidden="true"
-            />
-            <p>{errorMessage}</p>
-          </div>
-        )}
-
-        {/* RESTORED OR NEW PROPOSAL */}
-        {proposal && proposal.items?.length > 0 && (
-          <section
-            className="space-y-3"
-            aria-label="AI generated schedule proposal"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Proposed schedule
-              </h3>
-
-              <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800">
-                {proposal.items.length} events
-              </span>
-            </div>
-
-            {proposal.items.map((item, index) => (
-              <article
-                key={`${item.date}-${item.start_time}-${index}`}
-                className="rounded-xl border border-slate-200 bg-white p-4"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                    <CalendarDays size={17} aria-hidden="true" />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-sm font-semibold text-slate-900">
-                      {item.title}
-                    </h4>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      {formatDate(item.date)}
-                    </p>
-
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
-                      <Clock3 size={13} aria-hidden="true" />
-                      {formatTime(item.start_time)} –{" "}
-                      {formatTime(item.end_time)}
-                    </p>
-
-                    <span className="mt-2 inline-block rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">
-                      {item.category}
-                    </span>
-                  </div>
-                </div>
-              </article>
+    <Modal open={open} title={proposal ? "Review proposed schedule" : "Plan with AI"}
+      description={proposal ? "Select the blocks you want to add to your calendar." : "Describe your goal to get calendar suggestions you can edit and approve."}
+      onClose={onClose} pending={pending}>
+      {validation && <div className="mb-4"><Feedback tone="error">{validation}</Feedback></div>}
+      {!proposal ? (
+        <form onSubmit={generate} className="space-y-4">
+          <FormControl as="textarea" label="Planning goal" rows={3} required minLength={3} maxLength={2000}
+            data-initial-focus value={goal} onChange={(event) => setGoal(event.target.value)} disabled={generating} />
+          <FormControl as="select" label="Plan ahead" value={days} onChange={(event) => setDays(event.target.value)} disabled={generating}>
+            {Array.from({ length: 14 }, (_, index) => (
+              <option key={index + 1} value={index + 1}>{index + 1} {index === 0 ? "day" : "days"}</option>
             ))}
-
-            {proposal.warnings?.length > 0 && (
-              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                <p className="text-xs font-semibold text-amber-900">
-                  Scheduling warnings
-                </p>
-
-                {proposal.warnings.map((warning, index) => (
-                  <p
-                    key={index}
-                    className="text-xs leading-5 text-amber-800"
-                  >
-                    {warning}
-                  </p>
-                ))}
+          </FormControl>
+          {generating && <LoadingState>Preparing your schedule…</LoadingState>}
+          <div className="ui-dialog-actions"><Button type="submit" disabled={generating}>Generate proposal</Button></div>
+        </form>
+      ) : (
+        <div className="space-y-4" ref={reviewRef} tabIndex={-1} role="region" aria-label="Proposed blocks">
+          {error && <Feedback tone="error">{error}</Feedback>}
+          {proposal.warnings.length > 0 && (
+            <Feedback tone="warning">
+              <div>
+                <h3 className="font-semibold">Scheduling warnings</h3>
+                <ul className="mt-1 list-disc space-y-1 pl-5 wrap-anywhere">
+                  {proposal.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+                </ul>
               </div>
-            )}
-
-            <p className="text-xs leading-5 text-slate-500">
-              {isApproved
-                ? "These events have been saved to your calendar."
-                : "Review the proposed events before adding them to your calendar."}
-            </p>
-
-            <button
-              type="button"
-              onClick={handleApprove}
-              disabled={isApproving || isApproved}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isApproving ? (
-                <>
-                  <LoaderCircle
-                    size={17}
-                    className="animate-spin"
-                    aria-hidden="true"
-                  />
-                  Saving schedule...
-                </>
-              ) : isApproved ? (
-                <>
-                  <CheckCircle2 size={17} aria-hidden="true" />
-                  Schedule saved
-                </>
-              ) : (
-                <>
-                  <CalendarDays size={17} aria-hidden="true" />
-                  Approve schedule
-                </>
-              )}
-            </button>
-          </section>
-        )}
-      </div>
-
-      {/* INPUT */}
-      <form
-        onSubmit={handleSubmit}
-        className="border-t border-slate-100 bg-slate-50/50 p-4"
-      >
-        <label
-          htmlFor="planner-assistant"
-          className="sr-only"
-        >
-          Tell the AI Organiser what you want to plan
-        </label>
-
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100">
-          <input
-            id="planner-assistant"
-            type="text"
-            value={assistantMessage}
-            onChange={(event) =>
-              setAssistantMessage(event.target.value)
-            }
-            placeholder="What would you like to plan?"
-            maxLength={2000}
-            disabled={loading || isApproving}
-            className="min-w-0 flex-1 bg-transparent px-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60"
-          />
-
-          <button
-            type="submit"
-            aria-label="Send planning request"
-            disabled={
-              !assistantMessage.trim() ||
-              loading ||
-              isApproving
-            }
-            className="rounded-lg bg-emerald-700 p-2.5 text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {loading ? (
-              <LoaderCircle
-                size={17}
-                className="animate-spin"
-                aria-hidden="true"
-              />
+            </Feedback>
+          )}
+          {taskError && <Feedback tone="warning">
+            Tasks could not be loaded. <Button variant="ghost" onClick={() => void refreshTasks()}>Retry tasks</Button>
+          </Feedback>}
+          {scheduleError && !needsCheck && <Feedback tone="warning">
+            The calendar could not be loaded. <Button variant="ghost" onClick={() => void refreshSchedules()}>Retry calendar</Button>
+          </Feedback>}
+          {!proposal.rows.length && <p className="ui-description">There are no blocks to review. Revise your goal or add a block manually.</p>}
+          <ul className="space-y-3">
+            {proposal.rows.map(({ id, value, selected }) => (
+              <Card as="li" key={id} className="min-w-0 space-y-2 p-3 sm:p-4">
+                <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl py-2 text-sm text-ink">
+                  <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-primary" checked={selected}
+                    aria-label={`Select ${value.title || "untitled block"}`} disabled={locked}
+                    onChange={(event) => updateRow(id, { selected: event.target.checked })} />
+                  <span className="min-w-0 wrap-anywhere">
+                    <strong className="block">{value.title || "Untitled block"}</strong>
+                    <span className="text-muted">{value.date && humanDate(value.date)} · {interval(value)} · {value.category}</span>
+                  </span>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" aria-expanded={editing === id} disabled={locked}
+                    aria-label={`${editing === id ? "Done editing" : "Edit proposal"} ${value.title}`}
+                    onClick={() => setEditing(editing === id ? null : id)}>
+                    {editing === id ? "Done editing" : "Edit"}
+                  </Button>
+                  <Button variant="ghost" disabled={locked} aria-label={`Discard ${value.title}`}
+                    onClick={() => setProposal((current) => ({ ...current, rows: current.rows.filter((row) => row.id !== id) }))}>
+                    Discard
+                  </Button>
+                </div>
+                {editing === id && <fieldset className="min-w-0 border-t border-line pt-3" disabled={locked}>
+                  <ScheduleFields value={value} onChange={(next) => updateRow(id, { value: next })} tasks={tasks} />
+                </fieldset>}
+              </Card>
+            ))}
+          </ul>
+          <div className="ui-dialog-actions">
+            <Button variant="secondary" disabled={locked} onClick={() => {
+              setProposal(null);
+              setEditing(null);
+              setValidation("");
+            }}>{proposal.rows.length ? "Discard proposal" : "Revise goal"}</Button>
+            {needsCheck ? (
+              <Button disabled={pending} onClick={() => void approve()}>Check calendar</Button>
             ) : (
-              <Send size={17} aria-hidden="true" />
+              <Button disabled={!selectedCount || pending || isLoadingSchedules || Boolean(scheduleError)}
+                onClick={() => void approve()}>
+                {pending ? "Saving…" : selectedCount ? `Approve ${selectedCount} selected` : "Approve selected blocks"}
+              </Button>
             )}
-          </button>
+          </div>
         </div>
-
-        <p className="mt-2 text-center text-[10px] text-slate-400">
-          Powered by Gemini · Review AI suggestions before saving
-        </p>
-      </form>
-    </aside>
+      )}
+    </Modal>
   );
 }
