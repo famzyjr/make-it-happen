@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft, CalendarDays, Check, Pencil, Plus, Trash2, ListTodo, WandSparkles } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { EmptyState, ErrorState, Feedback, LoadingState } from "../components/ui/Feedback";
 import { PageContainer, PageHeader } from "../components/ui/Page";
 import { Badge, Button, ButtonLink, Card, FormControl } from "../components/ui/Primitives";
 import Modal, { ConfirmDialog } from "../components/ui/Modal";
+import ScheduleDialog from "../components/planner/ScheduleDialog";
+import { byStart, interval } from "../components/planner/calendarDates";
 import AddTaskModal from "../components/tasks/AddTaskModal";
 import { useTasks } from "../context/TaskContext";
 import { useAuth } from "../context/AuthContext";
@@ -12,7 +14,7 @@ import { useSchedule } from "../context/ScheduleContext";
 import { isSessionCurrent } from "../services/sessionUtils";
 import { appendSubtasks, deleteSubtask, generateTaskBreakdown, updateSubtask } from "../services/taskService";
 
-function SubtaskModal({ subtask, onClose, onSubmit, pending }) {
+function SubtaskModal({ subtask, onClose, onSubmit, pending, actionError }) {
   const [title, setTitle] = useState(subtask?.title || "");
   const [estimate, setEstimate] = useState(
     subtask?.estimated_minutes != null ? String(subtask.estimated_minutes) : ""
@@ -45,7 +47,7 @@ function SubtaskModal({ subtask, onClose, onSubmit, pending }) {
       pending={pending}
     >
       <form onSubmit={(event) => void submit(event)} noValidate className="space-y-4">
-        {error && <Feedback tone="error">{error}</Feedback>}
+        {(error || actionError) && <Feedback tone="error">{error || actionError}</Feedback>}
         <FormControl
           label="Subtask title"
           required
@@ -75,7 +77,7 @@ export default function TaskDetailsPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { tasks, isTasksLoading, taskError, refreshTasks, updateTask, deleteTask, toggleTask, replaceTask } = useTasks();
-  const { scheduleBlocks, refreshSchedules } = useSchedule();
+  const { scheduleBlocks, isLoadingSchedules, scheduleError, refreshSchedules } = useSchedule();
   const task = tasks.find((item) => item.id === id);
   const [editingTask, setEditingTask] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState(false);
@@ -86,11 +88,11 @@ export default function TaskDetailsPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [scheduleEditor, setScheduleEditor] = useState(null);
+  const [scheduleNotice, setScheduleNotice] = useState("");
+  const scheduleButton = useRef(null);
 
-  const linkedBlocks = useMemo(
-    () => scheduleBlocks.filter((block) => block.taskId === id),
-    [scheduleBlocks, id]
-  );
+  const linkedBlocks = scheduleBlocks.filter((block) => block.taskId === id).sort(byStart);
 
   const subtasks = task?.subtasks || [];
   const completedCount = subtasks.filter((subtask) => subtask.completed_at).length;
@@ -104,8 +106,6 @@ export default function TaskDetailsPage() {
     try {
       await updateTask(task.id, values);
       if (isSessionCurrent(requestSession)) setEditingTask(false);
-    } catch (error) {
-      if (isSessionCurrent(requestSession)) setActionError(error.message || "Unable to save your task.");
     } finally {
       if (isSessionCurrent(requestSession)) setPending(false);
     }
@@ -117,10 +117,10 @@ export default function TaskDetailsPage() {
     setPending(true);
     setActionError("");
     try {
-      await deleteTask(task.id);
-      if (isSessionCurrent(requestSession)) {
+      const deleted = await deleteTask(task.id);
+      if (deleted && isSessionCurrent(requestSession)) {
         setTaskToDelete(false);
-        await refreshSchedules();
+        void refreshSchedules();
         navigate("/tasks");
       }
     } catch (error) {
@@ -250,6 +250,29 @@ export default function TaskDetailsPage() {
     }
   }
 
+  function openScheduleEditor(editor) {
+    setScheduleNotice("");
+    setScheduleEditor(editor);
+  }
+
+  function handleScheduleSaved({ action }) {
+    const trigger = scheduleEditor.trigger;
+    if (trigger) requestAnimationFrame(() => {
+      if (!trigger.isConnected) scheduleButton.current?.focus();
+    });
+    setScheduleNotice({
+      create: "Work session added.",
+      patch: "Work session updated.",
+      delete: "Work session deleted.",
+    }[action]);
+    void refreshSchedules();
+  }
+
+  function openSubtaskEditor(subtask) {
+    setActionError("");
+    setSubtaskModal(subtask);
+  }
+
   return (
     <PageContainer width="narrow">
       <ButtonLink to="/tasks" variant="ghost" className="-ml-3 mb-3">
@@ -269,7 +292,7 @@ export default function TaskDetailsPage() {
         ) : null}
       />
 
-      {actionError && <Feedback tone="error" className="mb-4">{actionError}</Feedback>}
+      {actionError && !subtaskModal && <Feedback tone="error" className="mb-4">{actionError}</Feedback>}
       {isTasksLoading && <LoadingState>Loading task…</LoadingState>}
       {taskError && <ErrorState onRetry={() => void refreshTasks()}>{taskError}</ErrorState>}
       {!isTasksLoading && !taskError && !task && (
@@ -313,7 +336,7 @@ export default function TaskDetailsPage() {
                 <h2 className="text-lg font-bold">Subtasks</h2>
                 <p className="text-sm text-muted">{subtasks.length}/8 used</p>
               </div>
-              <Button variant="secondary" onClick={() => setSubtaskModal({})} disabled={subtasks.length >= 8 || pending}>
+              <Button variant="secondary" onClick={() => openSubtaskEditor({})} disabled={subtasks.length >= 8 || pending}>
                 <Plus size={17} aria-hidden="true" /> Add subtask
               </Button>
             </div>
@@ -339,7 +362,7 @@ export default function TaskDetailsPage() {
                       {subtask.estimated_minutes != null && <p className="text-xs text-muted">{subtask.estimated_minutes} min</p>}
                     </div>
                     <div className="flex shrink-0">
-                      <Button variant="ghost" className="ui-icon-button" aria-label={`Edit ${subtask.title}`} onClick={() => setSubtaskModal(subtask)}>
+                      <Button variant="ghost" className="ui-icon-button" aria-label={`Edit ${subtask.title}`} onClick={() => openSubtaskEditor(subtask)}>
                         <Pencil size={16} aria-hidden="true" />
                       </Button>
                       <Button variant="ghost" className="ui-icon-button text-error" aria-label={`Delete ${subtask.title}`} onClick={() => setSubtaskToDelete(subtask)}>
@@ -390,24 +413,36 @@ export default function TaskDetailsPage() {
             )}
           </Card>
 
-          <Card className="p-5 sm:p-6">
-            <div className="mb-3 flex items-center gap-2">
-              <CalendarDays size={19} className="text-primary" aria-hidden="true" />
-              <h2 className="text-lg font-bold">Scheduled work</h2>
+          <Card as="section" aria-labelledby="scheduled-work" className="space-y-3 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="scheduled-work" className="text-lg font-bold">Scheduled work</h2>
+              <Button ref={scheduleButton} variant="secondary" onClick={() => openScheduleEditor({ task })}>
+                <CalendarDays size={17} aria-hidden="true" /> Schedule session
+              </Button>
             </div>
-            {linkedBlocks.length ? (
+            {scheduleNotice && <Feedback tone="success">{scheduleNotice}</Feedback>}
+            {scheduleError && <ErrorState onRetry={() => void refreshSchedules()}>{scheduleError}</ErrorState>}
+            {isLoadingSchedules && !linkedBlocks.length && <LoadingState>Loading scheduled work…</LoadingState>}
+            {linkedBlocks.length > 0 && (
               <ul className="space-y-2">
                 {linkedBlocks.map((block) => (
-                  <li key={block.id} className="rounded-xl border border-line p-3 text-sm">
-                    <p className="font-medium">{block.title}</p>
-                    <p className="text-muted"><time dateTime={block.date}>{block.date}</time> · {block.startTime}–{block.endTime}</p>
+                  <li key={block.id} className="flex flex-wrap items-center justify-between gap-x-3 rounded-xl border border-line p-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium wrap-anywhere">{block.title}</p>
+                      <p className="text-muted"><time dateTime={block.date}>{block.date}</time> · {interval(block)}</p>
+                    </div>
+                    <Button variant="ghost" aria-label={`Edit session ${block.title}, ${block.date}, ${interval(block)}`}
+                      onClick={(event) => openScheduleEditor({ block, trigger: event.currentTarget })}>
+                      <Pencil size={16} aria-hidden="true" /> Edit
+                    </Button>
                   </li>
                 ))}
               </ul>
-            ) : (
+            )}
+            {!linkedBlocks.length && !isLoadingSchedules && !scheduleError && (
               <p className="text-sm text-muted">No calendar blocks are linked to this task yet.</p>
             )}
-            <ButtonLink variant="secondary" className="mt-4" to="/calendar">Open calendar</ButtonLink>
+            <ButtonLink variant="ghost" to="/calendar">Open calendar</ButtonLink>
           </Card>
 
           <div className="flex justify-end">
@@ -418,13 +453,19 @@ export default function TaskDetailsPage() {
         </div>
       )}
 
+      <ScheduleDialog open={Boolean(scheduleEditor)} task={scheduleEditor?.task} block={scheduleEditor?.block}
+        onClose={() => setScheduleEditor(null)} onSaved={handleScheduleSaved} />
       <AddTaskModal isOpen={editingTask} onClose={() => setEditingTask(false)} onSubmit={handleTaskSubmit} initialData={task || null} />
       <SubtaskModal
         key={subtaskModal?.id || "new-subtask"}
         subtask={subtaskModal}
-        onClose={() => setSubtaskModal(null)}
+        onClose={() => {
+          setActionError("");
+          setSubtaskModal(null);
+        }}
         onSubmit={handleSubtaskSubmit}
         pending={pending}
+        actionError={actionError}
       />
       <ConfirmDialog
         open={Boolean(subtaskToDelete)}

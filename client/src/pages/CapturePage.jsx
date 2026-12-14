@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   ArrowUpFromLine,
   Camera,
   FileText,
@@ -86,7 +85,7 @@ function describeExtractionError(error) {
   return error?.message || "We couldn't extract tasks. Your content is still here—try again or add a task manually.";
 }
 
-function CaptureWorkflow() {
+export default function CapturePage() {
   const { addTask, refreshTasks } = useTasks();
   const { session } = useAuth();
   const fieldId = useId();
@@ -426,8 +425,8 @@ function CaptureWorkflow() {
             <Button id={`${fieldId}-file-action`} variant="secondary" onClick={() => fileInput.current?.click()} disabled={isExtracting}>
               <ArrowUpFromLine size={17} aria-hidden="true" /> {captureMode === "image" ? "Choose image" : captureMode === "pdf" ? "Choose PDF" : "Choose file"}
             </Button>
-            <input ref={cameraInput} className="sr-only" type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Take a photo" onChange={handleFileChange} />
-            <input ref={fileInput} className="sr-only" type="file" accept={captureMode === "image" ? "image/jpeg,image/png" : captureMode === "pdf" ? "application/pdf" : "image/jpeg,image/png,application/pdf"} aria-label="Choose image or PDF file" onChange={handleFileChange} />
+            <input ref={cameraInput} hidden type="file" accept="image/jpeg,image/png" capture="environment" aria-label="Take a photo" onChange={handleFileChange} />
+            <input ref={fileInput} hidden type="file" accept={captureMode === "image" ? "image/jpeg,image/png" : captureMode === "pdf" ? "application/pdf" : "image/jpeg,image/png,application/pdf"} aria-label="Choose image or PDF file" onChange={handleFileChange} />
           </div>
           {fileErrorMessage && <p role="alert" className="mt-2 text-sm text-error">{fileErrorMessage}</p>}
           {selectedFile && (
@@ -537,7 +536,7 @@ function CaptureWorkflow() {
                 </fieldset>
               </Card>
             ))}
-            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-lg backdrop-blur sm:bottom-4 sm:p-4">
+            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-lg backdrop-blur sm:p-4 lg:bottom-4">
               <p className="text-sm font-medium text-ink">{selectedCount} task{selectedCount === 1 ? "" : "s"} selected</p>
               <Button disabled={isSaving || selectedCount === 0} onClick={() => void confirmSelected()}>{isSaving ? "Saving selected tasks…" : `Confirm ${selectedCount || "selected"} task${selectedCount === 1 ? "" : "s"}`}</Button>
             </div>
@@ -546,84 +545,4 @@ function CaptureWorkflow() {
       </section>
     </section>
   );
-}
-
-function EmbeddedCaptureInbox() {
-  const { addTask } = useTasks();
-  const { session } = useAuth();
-  const fieldId = useId();
-  const [captures, setCaptures] = useState([]);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [fieldError, setFieldError] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [savingId, setSavingId] = useState(null);
-
-  function handleCapture(event) {
-    event.preventDefault();
-    const capturedTitle = title.trim();
-    if (capturedTitle.length < 2 || capturedTitle.length > 100) {
-      setFieldError("Enter 2–100 characters.");
-      return;
-    }
-    setCaptures((current) => [{ id: createId(), title: capturedTitle, description: description.trim(), createdAt: new Date().toISOString() }, ...current]);
-    setTitle("");
-    setDescription("");
-    setFieldError("");
-  }
-
-  async function handleConvert(capture) {
-    const requestSession = session;
-    if (savingId || !isSessionCurrent(requestSession)) return;
-    setSavingId(capture.id);
-    setActionError("");
-    try {
-      const created = await addTask({
-        title: capture.title,
-        description: capture.description || "Captured from your inbox.",
-        category: "Personal",
-        priority: "Medium",
-        dueDate: "",
-        estimatedMinutes: "30",
-      });
-      if (created && isSessionCurrent(requestSession)) {
-        setCaptures((current) => current.filter((item) => item.id !== capture.id));
-      }
-    } catch (error) {
-      if (isSessionCurrent(requestSession)) setActionError(error.message || "Unable to add this capture to tasks.");
-    } finally {
-      if (isSessionCurrent(requestSession)) setSavingId(null);
-    }
-  }
-
-  return (
-    <section className="space-y-4 p-3">
-      <Card as="form" onSubmit={handleCapture} className="space-y-4 p-3">
-        <h2 className="font-semibold text-ink">Quick capture</h2>
-        <FormControl id={`${fieldId}-title`} label="What do you want to remember?" value={title} onChange={(event) => { setTitle(event.target.value); setFieldError(""); }} placeholder="e.g. Send the draft agenda" maxLength={100} error={fieldError} />
-        <FormControl as="textarea" id={`${fieldId}-description`} label="Additional details (optional)" value={description} onChange={(event) => setDescription(event.target.value)} rows={3} maxLength={500} />
-        <div className="flex justify-end"><Button type="submit"><Plus size={18} aria-hidden="true" /> Capture item</Button></div>
-      </Card>
-      <section aria-labelledby={`${fieldId}-inbox`} className="space-y-3">
-        <div className="flex items-center justify-between gap-3"><h2 id={`${fieldId}-inbox`} className="text-lg font-bold text-ink">Inbox</h2><Badge tone="success">{captures.length} {captures.length === 1 ? "item" : "items"}</Badge></div>
-        <p className="text-sm text-muted">Captures stay here until you leave this page or add them to My Tasks.</p>
-        {actionError && <Feedback tone="error">{actionError}</Feedback>}
-        {captures.length === 0 ? <p className="rounded-xl border border-line bg-surface p-5 text-center text-sm text-muted">Your inbox is empty. New captures appear here.</p> : captures.map((capture) => (
-          <Card as="article" key={capture.id} className="space-y-3 p-4">
-            <h3 className="font-semibold wrap-anywhere text-ink">{capture.title}</h3>
-            {capture.description && <p className="whitespace-pre-wrap wrap-anywhere text-sm text-muted">{capture.description}</p>}
-            <p className="text-xs text-muted">Captured {new Date(capture.createdAt).toLocaleDateString()}</p>
-            <div className="flex flex-wrap items-center gap-1">
-              <Button variant="secondary" disabled={savingId !== null} onClick={() => void handleConvert(capture)}>{savingId === capture.id ? "Adding to tasks…" : "Add to tasks"}<ArrowRight size={16} aria-hidden="true" /></Button>
-              <Button variant="ghost" className="ui-icon-button text-error" disabled={savingId === capture.id} onClick={() => setCaptures((current) => current.filter((item) => item.id !== capture.id))} aria-label={`Delete ${capture.title}`}><Trash2 size={17} aria-hidden="true" /></Button>
-            </div>
-          </Card>
-        ))}
-      </section>
-    </section>
-  );
-}
-
-export default function CapturePage({ embedded = false }) {
-  return embedded ? <EmbeddedCaptureInbox /> : <CaptureWorkflow />;
 }

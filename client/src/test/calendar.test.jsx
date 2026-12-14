@@ -198,6 +198,50 @@ describe("calendar scheduling", () => {
     expect(requests("DELETE", "/api/schedules/first")).toHaveLength(0);
   });
 
+  it("schedules and manages each linked session from task details without changing the deadline", async () => {
+    const deadline = "2035-04-30";
+    tasks[0].due_date = deadline;
+    blocks.push(
+      record("late", "Afternoon session", "14:00", "15:00", { task_id: taskId }),
+      record("early", "Morning session", "08:00", "09:00", { task_id: taskId }),
+      record("standalone", task.title, "12:00", "13:00")
+    );
+    openCalendar();
+    await screen.findByRole("button", { name: /Edit Updated task title.*14:00–15:00/ });
+    fireEvent.click(screen.getAllByRole("link", { name: "My Tasks" })[0]);
+    fireEvent.click(await screen.findByRole("link", { name: task.title }));
+    const scheduled = within(screen.getByRole("region", { name: "Scheduled work" }));
+    expect(scheduled.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Morning session"), expect.stringContaining("Afternoon session"),
+    ]);
+
+    click("Schedule session", scheduled);
+    expect(dialog().getByLabelText("Linked task").value).toBe(taskId);
+    click("Save block", dialog());
+    await scheduled.findByText("Work session added.");
+    expect(blocks.at(-1)).toMatchObject({ task_id: taskId, date: today, start_time: "09:00" });
+    await waitFor(() => expect(requests("GET", "/api/schedules")).toHaveLength(2));
+
+    click(/Edit session Afternoon session/, scheduled);
+    change("Saved title", "Moved session", dialog());
+    change("Date", "2035-04-12", dialog());
+    click("Save block", dialog());
+    await scheduled.findByText("Work session updated.");
+    expect(JSON.parse(requests("PATCH", "/api/schedules/late")[0][1].body)).toEqual({
+      title: "Moved session", date: "2035-04-12",
+    });
+
+    click(/Edit session Morning session/, scheduled);
+    click("Delete block", dialog());
+    click("Delete permanently", dialog());
+    await scheduled.findByText("Work session deleted.");
+    expect(requests("DELETE", "/api/schedules/early")).toHaveLength(1);
+    expect(scheduled.getAllByRole("listitem")).toHaveLength(2);
+    expect(blocks.map((block) => block.id)).toEqual(["late", "standalone", "block-4"]);
+    expect(screen.getByText(deadline)).toBeTruthy();
+    expect(requests("PATCH", `/api/tasks/${taskId}`)).toHaveLength(0);
+  });
+
   it("keeps edits on conflict and allows a corrected adjacent interval", async () => {
     blocks.push(record("busy", "Existing appointment", "09:00", "10:00"));
     intercept = (path, method, body) => path === "/api/schedules" && method === "POST" && body.start_time < "10:00"

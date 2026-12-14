@@ -60,10 +60,10 @@ export default function PlannerPage() {
     <PageContainer width="wide">
       <PageHeader title="Calendar" actions={(
         <nav aria-label="Planner tools" className="flex flex-wrap gap-1 sm:gap-2">
-          <Button id="calendar-add-block" className="max-sm:px-2.5" onClick={() => openEditor({ date: dateKey(currentDate) })}>
+          <Button id="calendar-add-block" className="max-sm:gap-1 max-sm:px-2" onClick={() => openEditor({ date: dateKey(currentDate) })}>
             <Plus size={17} aria-hidden="true" /> Add block
           </Button>
-          <Button variant="secondary" className="max-sm:px-2.5" onClick={() => { setNotice(""); setAiOpen(true); }}>
+          <Button variant="secondary" className="max-sm:gap-1 max-sm:px-2" onClick={() => { setNotice(""); setAiOpen(true); }}>
             <Sparkles size={17} aria-hidden="true" /> Plan with AI
           </Button>
           <Button variant="ghost" className="max-sm:px-0" aria-label="Tasks panel" aria-expanded={tasksOpen} aria-controls="calendar-task-panel" onClick={() => setTasksOpen(!tasksOpen)}>
