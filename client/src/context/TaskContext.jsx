@@ -135,6 +135,15 @@ export function TaskProvider({ children }) {
     return updateTask(id, { status });
   }
 
+  function replaceTask(updated) {
+    if (!isSessionCurrent(session) || !updated?.id) return;
+    setTasks((current) =>
+      current.some((task) => task.id === updated.id)
+        ? current.map((task) => (task.id === updated.id ? updated : task))
+        : [updated, ...current]
+    );
+  }
+
   const value = {
     tasks,
     isTasksLoading,
@@ -144,6 +153,7 @@ export function TaskProvider({ children }) {
     updateTask,
     deleteTask,
     toggleTask,
+    replaceTask,
   };
 
   return <TaskContext.Provider value={value}>{children}</TaskContext.Provider>;
