@@ -65,15 +65,18 @@
       "end_time text required",
       "category text required 'Personal'::text",
       "source text required 'Manual'::text",
-      "created_at text required"
+      "created_at text required",
+      "task_id text nullable"
     ],
     "constraints": {
       "schedules_pkey": "PRIMARY KEY (id)",
       "schedules_title_check": "CHECK ((((length(title) >= 2) AND (length(title) <= 100)) AND (title = TRIM(BOTH FROM title))))",
-      "schedules_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+      "schedules_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+      "schedules_user_task_fkey": "FOREIGN KEY (user_id, task_id) REFERENCES tasks(user_id, id) DEFERRABLE INITIALLY DEFERRED"
     },
     "indexes": {
       "idx_schedules_user_date": "CREATE INDEX idx_schedules_user_date ON public.schedules USING btree (user_id, date, start_time)",
+      "idx_schedules_user_task_id": "CREATE INDEX idx_schedules_user_task_id ON public.schedules USING btree (user_id, task_id) WHERE (task_id IS NOT NULL)",
       "schedules_pkey": "CREATE UNIQUE INDEX schedules_pkey ON public.schedules USING btree (id)"
     },
     "relation": [
@@ -198,11 +201,13 @@
       "tasks_priority_check": "CHECK ((priority = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))",
       "tasks_status_check": "CHECK ((status = ANY (ARRAY['pending'::text, 'in_progress'::text, 'completed'::text])))",
       "tasks_title_check": "CHECK ((((length(title) >= 2) AND (length(title) <= 100)) AND (title = TRIM(BOTH FROM title))))",
-      "tasks_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+      "tasks_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+      "tasks_user_id_id_key": "UNIQUE (user_id, id)"
     },
     "indexes": {
       "idx_tasks_user_created_id": "CREATE INDEX idx_tasks_user_created_id ON public.tasks USING btree (user_id, created_at, id)",
-      "tasks_pkey": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)"
+      "tasks_pkey": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)",
+      "tasks_user_id_id_key": "CREATE UNIQUE INDEX tasks_user_id_id_key ON public.tasks USING btree (user_id, id)"
     },
     "relation": [
       "r",

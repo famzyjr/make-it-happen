@@ -166,7 +166,8 @@ valid bearer session.
 
 ## API endpoints
 
-All auth routes are prefixed with `/api`.
+All auth routes are prefixed with `/api`. The calendar/task relationship contract
+and frontend handoff are documented in [Calendar and task integration](docs/calendar-task-integration.md).
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |

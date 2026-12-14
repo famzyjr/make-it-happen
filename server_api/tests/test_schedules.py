@@ -446,7 +446,12 @@ def test_schedule_validation_and_authentication_contracts_are_safe(api):
 
 
 def test_schedule_openapi_declares_success_and_error_contracts(api):
-    paths = api.get("/openapi.json").json()["paths"]
+    openapi = api.get("/openapi.json").json()
+    paths = openapi["paths"]
+    schemas = openapi["components"]["schemas"]
+    assert "task_id" in schemas["Schedule"]["properties"]
+    assert "task_id" in schemas["ScheduleCreate"]["properties"]
+    assert "task_id" not in schemas["ScheduleCreate"].get("required", [])
     expected = {
         ("get", "/api/schedules"): {"200", "401", "500"},
         ("post", "/api/schedules"): {"201", "401", "409", "422", "500"},

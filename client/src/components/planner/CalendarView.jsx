@@ -1,4 +1,5 @@
 
+import { useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,6 +7,7 @@ import {
 } from "lucide-react";
 
 import { useSchedule } from "../../context/ScheduleContext";
+import { useTasks } from "../../context/TaskContext";
 
 const views = ["Day", "Week", "Month"];
 
@@ -105,6 +107,13 @@ export default function CalendarView({
   setActiveView,
 }) {
   const { scheduleBlocks } = useSchedule();
+  const { tasks } = useTasks();
+  const taskTitles = useMemo(
+    () => new Map(tasks.map((task) => [task.id, task.title])),
+    [tasks]
+  );
+  const getBlockTitle = (block) =>
+    (block.taskId && taskTitles.get(block.taskId)) || block.title;
 
   const weekDates = getWeekDates(currentDate);
 
@@ -299,11 +308,11 @@ export default function CalendarView({
                         return (
                           <div
                             key={block.id}
-                            title={`${block.title} (${block.startTime} – ${block.endTime})`}
+                            title={`${getBlockTitle(block)} (${block.startTime} – ${block.endTime})`}
                             className={`overflow-hidden rounded-md border px-1.5 py-1 ${styles.card}`}
                           >
                             <p className={`truncate text-[10px] font-semibold ${styles.title}`}>
-                              {block.title}
+                              {getBlockTitle(block)}
                             </p>
 
                             <p className={`truncate text-[9px] ${styles.time}`}>
@@ -401,7 +410,7 @@ export default function CalendarView({
                       style={getBlockPosition(block)}
                     >
                       <p className={`truncate text-xs font-semibold ${styles.title}`}>
-                        {block.title}
+                        {getBlockTitle(block)}
                       </p>
 
                       <p className={`mt-1 whitespace-nowrap text-[10px] font-medium ${styles.time}`}>

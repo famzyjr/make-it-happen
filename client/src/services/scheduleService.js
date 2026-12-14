@@ -10,11 +10,12 @@ function mapSchedule(schedule) {
     category: schedule.category,
     source: schedule.source || "Manual",
     createdAt: schedule.created_at,
+    taskId: schedule.task_id ?? null,
   };
 }
 
 function toApiSchedule(schedule) {
-  return {
+  const payload = {
     title: schedule.title,
     date: schedule.date,
     start_time: schedule.startTime ?? schedule.start_time,
@@ -22,6 +23,12 @@ function toApiSchedule(schedule) {
     category: schedule.category || "Personal",
     source: schedule.source || "Manual",
   };
+
+  if ("taskId" in schedule || "task_id" in schedule) {
+    payload.task_id = schedule.taskId ?? schedule.task_id ?? null;
+  }
+
+  return payload;
 }
 
 export async function getSchedules(session, signal) {
@@ -50,6 +57,9 @@ export async function approveScheduleProposal(items, session, signal) {
         start_time: item.start_time,
         end_time: item.end_time,
         category: item.category || "Personal",
+        ...("taskId" in item || "task_id" in item
+          ? { task_id: item.taskId ?? item.task_id ?? null }
+          : {}),
       })),
     }),
     session,
@@ -67,6 +77,9 @@ export async function updateSchedule(id, updates, session, signal) {
   if (updates.startTime !== undefined) payload.start_time = updates.startTime;
   if (updates.endTime !== undefined) payload.end_time = updates.endTime;
   if (updates.category !== undefined) payload.category = updates.category;
+  if ("taskId" in updates || "task_id" in updates) {
+    payload.task_id = updates.taskId ?? updates.task_id ?? null;
+  }
 
   const result = await apiRequest(
     `/api/schedules/${encodeURIComponent(id)}`,

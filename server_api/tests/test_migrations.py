@@ -62,10 +62,19 @@ def test_preserve_and_replay(variant, unmigrated_app):
     run("check")
     with database.db_session() as db:
         after = rows(db)
-        assert all(after[name] == data for name, data in before.items())
+        for name, data in before.items():
+            if name == "schedules":
+                saved = after[name]
+                assert [
+                    {key: value for key, value in row.items() if key != "task_id"}
+                    for row in saved
+                ] == data
+                assert all(row["task_id"] is None for row in saved)
+            else:
+                assert after[name] == data
         assert db.execute("SELECT value FROM sentinel").fetchone()["value"] == "keep"
         assert [r["method"] for r in after["schema_migrations"]] == [
-            "adopted", "adopted" if "seven" in variant else "executed"]
+            "adopted", "adopted" if "seven" in variant else "executed", "executed"]
     run()
     with database.db_session() as db:
         assert rows(db) == after
@@ -116,7 +125,7 @@ def test_ahead_sequence():
 
 @pytest.mark.parametrize("change", [
     "DELETE FROM schema_migrations WHERE version=1",
-    "UPDATE schema_migrations SET version=3 WHERE version=2",
+    "UPDATE schema_migrations SET version=4 WHERE version=3",
     "UPDATE schema_migrations SET checksum=repeat('a',64)",
     "ALTER TABLE schema_migrations DROP CONSTRAINT schema_migrations_pkey",
     "ALTER TABLE tasks ALTER COLUMN status SET DEFAULT 'completed'",
@@ -191,6 +200,40 @@ def test_file_integrity(tmp_path, action, monkeypatch):
         run()
 
 
+def test_tracked_v2_populated_upgrade_preserves_tasks_and_blocks():
+    with database.db_session() as db:
+        db.execute((FIXTURES / "seven.sql").read_text())
+        db.execute(runner.CREATE_LEDGER)
+        for index in (1, 2):
+            db.execute(
+                "INSERT INTO schema_migrations (version,name,checksum,method) VALUES (%s,%s,%s,'executed')",
+                (index, *runner.MANIFEST[index - 1]),
+            )
+        db.execute("INSERT INTO users VALUES(17,'Test','test@example.test','hash','2026')")
+        db.execute("""
+            INSERT INTO tasks(id,user_id,title,created_at,updated_at)
+            VALUES('task-v2',17,'Keep task','2026','2026');
+            INSERT INTO subtasks VALUES('step-v2','task-v2','Keep step',NULL,0,NULL);
+            INSERT INTO schedules(id,user_id,title,date,start_time,end_time,created_at)
+            VALUES('block-v2',17,'Keep block','2026-12-14','09:30','10:30','2026')
+        """)
+
+    assert "version=2" in run("status")
+    run()
+    run("check")
+    with database.db_session() as db:
+        assert db.execute("SELECT title FROM tasks WHERE id='task-v2'").fetchone()["title"] == "Keep task"
+        assert db.execute("SELECT title FROM subtasks WHERE id='step-v2'").fetchone()["title"] == "Keep step"
+        block = db.execute("SELECT title,date,start_time,end_time,task_id FROM schedules WHERE id='block-v2'").fetchone()
+        assert block == {
+            "title": "Keep block", "date": "2026-12-14", "start_time": "09:30",
+            "end_time": "10:30", "task_id": None,
+        }
+        assert [row["version"] for row in db.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        )] == [1, 2, 3]
+
+
 def test_tracked_business_upgrade(unmigrated_app):
     with database.db_session() as db:
         db.execute((FIXTURES / "five.sql").read_text())
@@ -205,7 +248,9 @@ def test_tracked_business_upgrade(unmigrated_app):
     run()
     run("check")
     with database.db_session() as db:
-        assert [r["method"] for r in rows(db)["schema_migrations"]] == ["executed", "executed"]
+        assert [r["method"] for r in rows(db)["schema_migrations"]] == [
+            "executed", "executed", "executed"
+        ]
 
 
 def test_lock_timeout_leaves_empty_database():

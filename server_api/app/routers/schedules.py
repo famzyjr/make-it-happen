@@ -83,6 +83,14 @@ class ScheduleRoute(APIRoute):
                 return _validation_response(error)
             except schedule_store.ScheduleConflictError as error:
                 return _conflict_response(error)
+            except schedule_store.ScheduleTaskNotFound:
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content=ScheduleValidationErrorResponse(
+                        detail="Task reference is invalid.",
+                        code="invalid_task_reference",
+                    ).model_dump(mode="json"),
+                )
             except schedule_store.ScheduleOwnerNotFound:
                 return JSONResponse(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -136,7 +144,7 @@ ERROR_RESPONSES = {
     },
     422: {
         "model": ScheduleValidationErrorResponse,
-        "description": "Invalid request; values are not echoed.",
+        "description": "Invalid request or task reference; values are not echoed.",
     },
     500: {
         "model": ScheduleInternalErrorResponse,

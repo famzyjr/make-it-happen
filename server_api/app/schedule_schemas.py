@@ -3,6 +3,7 @@
 import re
 from datetime import date
 from typing import Annotated, Literal, TypedDict
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -82,6 +83,7 @@ class ScheduleCreate(BaseModel):
     end_time: ClockTime
     category: Label = "Personal"
     source: Label = "Manual"
+    task_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_time_range(self):
@@ -112,6 +114,7 @@ class ScheduleChanges(TypedDict, total=False):
     end_time: ClockTime
     category: Label
     source: Label
+    task_id: UUID | None
 
 
 def require_schedule_changes(
@@ -138,6 +141,7 @@ class Schedule(BaseModel):
     category: str
     source: str
     created_at: AwareDatetime
+    task_id: str | None = None
 
 
 class ScheduleList(BaseModel):
@@ -155,7 +159,7 @@ class ScheduleValidationIssue(BaseModel):
 
 class ScheduleValidationErrorResponse(BaseModel):
     detail: str
-    code: Literal["validation_error", "invalid_schedule"]
+    code: Literal["validation_error", "invalid_schedule", "invalid_task_reference"]
     errors: list[ScheduleValidationIssue] = Field(default_factory=list)
 
 
