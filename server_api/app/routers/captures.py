@@ -118,6 +118,15 @@ SUCCESS_EXAMPLE = {
         "description": "Bring the demo phone.",
         "due_date": "2026-12-10",
         "warnings": [],
+        "subtasks": [
+            {"title": "Charge the demo phone", "estimated_minutes": 10},
+            {"title": "Rehearse the walkthrough", "estimated_minutes": 30},
+        ],
+        "resources": [{
+            "title": "How to make a great presentation",
+            "url": "https://www.ted.com/playlists/574/how_to_make_a_great_presentation",
+            "reason": "Practical advice for structuring and rehearsing a short talk.",
+        }],
     }],
     "warnings": [],
 }
@@ -149,7 +158,8 @@ AI_RESPONSES[429]["headers"] = {
     summary="Extract reviewable task drafts from text",
     description=(
         "Requires a valid bearer session. Accepts 1–10,000 characters of nonblank text "
-        "and an IANA timezone. Returns at most five editable drafts; never saves tasks. "
+        "and an IANA timezone. Returns at most five editable drafts, each with optional "
+        "suggested subtasks and helpful-resource links; never saves tasks, subtasks or links. "
         "Reference date is derived on the server in the user's timezone. Default AI "
         "timeout: 30 seconds (configurable). Review and confirmation are required before "
         "any separate save. Example uses reference date 2026-12-08."
@@ -180,6 +190,15 @@ IMAGE_SUCCESS_EXAMPLE = {
         "description": "Include the required diagrams.",
         "due_date": "2026-12-10",
         "warnings": [],
+        "subtasks": [
+            {"title": "Finish the network diagrams", "estimated_minutes": 40},
+            {"title": "Proofread the final answer", "estimated_minutes": 15},
+        ],
+        "resources": [{
+            "title": "Computer networking learning resources",
+            "url": "https://www.cloudflare.com/learning/network-layer/what-is-a-computer-network/",
+            "reason": "Clear background material for common networking concepts.",
+        }],
     }],
     "warnings": [],
 }
@@ -196,9 +215,11 @@ IMAGE_SUCCESS_EXAMPLE = {
         f"Images may have up to {MAX_IMAGE_PIXELS:,} decoded pixels (16 megapixels). "
         f"PDFs may have up to {MAX_PDF_PAGES} pages and {MAX_SOURCE_CHARACTERS:,} extracted characters. "
         "Scanned PDFs without a readable text layer require pasted text. "
-        "Returns up to five editable drafts or an empty list. Relative deadlines use "
-        "the server date in the supplied timezone. Uploads, source text and drafts are transient. "
-        "Explicit user confirmation is required before a separate task save."
+        "Returns up to five editable drafts, each with optional suggested subtasks and "
+        "helpful-resource links, or an empty list. Relative deadlines use "
+        "the server date in the supplied timezone. Uploads, source text, drafts and link "
+        "suggestions are transient. Explicit user confirmation is required before a "
+        "separate task save."
     ),
     openapi_extra={
         # Declaring File/Form parameters would make FastAPI parse before auth.

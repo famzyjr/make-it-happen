@@ -459,7 +459,18 @@ With server reference date December 8, 2026, a successful `200` response is:
       "title": "Prepare the showcase",
       "description": "Bring the demo phone.",
       "due_date": "2026-12-10",
-      "warnings": []
+      "warnings": [],
+      "subtasks": [
+        {"title": "Charge and test the demo phone", "estimated_minutes": 15},
+        {"title": "Rehearse the showcase walkthrough", "estimated_minutes": 30}
+      ],
+      "resources": [
+        {
+          "title": "Android device testing checklist",
+          "url": "https://developer.android.com/studio/test",
+          "reason": "Checklist for a reliable demo device setup."
+        }
+      ]
     }
   ],
   "warnings": []
@@ -472,13 +483,35 @@ A valid capture with no actionable information returns `200`:
 {"drafts": [], "warnings": []}
 ```
 
-All four draft fields are required. Titles are trimmed and 2–100 characters;
-descriptions are strings up to 500 characters. Deadlines are real `YYYY-MM-DD`
-calendar dates or `null`. There are at most five drafts. Each warning list (both
-general and per draft) has at most five trimmed, nonblank strings, each at most
-200 characters. Additional fields and type coercion are rejected. Generated JSON
-is independently validated with Pydantic; malformed output is never repaired or
-partially accepted. Raw generated JSON is also capped at 32,768 characters.
+`title`, `description`, `due_date` and `warnings` are always present. Titles are
+trimmed and 2–100 characters; descriptions are strings up to 500 characters.
+Deadlines are real `YYYY-MM-DD` calendar dates or `null`. There are at most five
+drafts. Each warning list (both general and per draft) has at most five trimmed,
+nonblank strings, each at most 200 characters. Additional fields and type
+coercion are rejected. Generated JSON is independently validated with Pydantic;
+malformed output is never repaired or partially accepted. Raw generated JSON is
+also capped at 32,768 characters.
+
+Each draft may also carry optional `subtasks` and `resources` enrichment, both
+defaulting to `[]` when the provider omits them:
+
+- `subtasks` holds up to five `{"title": …, "estimated_minutes": …}` items for
+  the draft itself. Titles are trimmed and 2–100 characters;
+  `estimated_minutes` is `1`–`1440` or `null`. Malformed or duplicate steps
+  (including a step that repeats the draft title) are dropped rather than
+  failing the whole capture.
+- `resources` holds up to three `{"title": …, "url": …, "reason": …}` links to
+  helpful public websites. `title` is 2–120 characters, `url` must be an
+  absolute `https://` URL on a public hostname (no credentials, no IP
+  addresses), and `reason` is at most 200 characters. Unsafe, non-HTTPS,
+  malformed or duplicate links are dropped; enrichment never fails the
+  extraction.
+
+These enrichments are suggestions only. They are transient, are never written
+to the database by extraction, and remain part of the editable review stage.
+The frontend re-checks links before rendering, opens them in a new tab with
+`rel="noopener noreferrer"`, and still requires explicit confirmation before
+saving drafts, steps or links.
 
 The backend computes the local date from an aware server clock and the supplied
 timezone, then supplies date, weekday and timezone separately from capture text.
@@ -662,8 +695,9 @@ that for multipart overhead. The backend checks file bytes. Requests use the
 per-user text extraction allowance, including authenticated requests rejected
 during file validation.
 
-The response is the text extraction envelope with up to five editable drafts.
-Dates are local `YYYY-MM-DD` values or `null`. The backend supplies the current
+The response is the text extraction envelope with up to five editable drafts,
+including the optional `subtasks` and `resources` suggestions described in the
+text extraction section. Dates are local `YYYY-MM-DD` values or `null`. The backend supplies the current
 reference date in the submitted timezone for relative dates. A successful image
 or PDF with no actionable responsibilities returns HTTP 200 with
 `{"drafts":[],"warnings":[]}`, or with a warning when the image is unreadable.
@@ -700,7 +734,17 @@ Example HTTP 200 response
       "title": "Submit network assignment",
       "description": "Include the required diagrams.",
       "due_date": "2026-12-10",
-      "warnings": []
+      "warnings": [],
+      "subtasks": [
+        {"title": "Gather the required diagrams", "estimated_minutes": 20}
+      ],
+      "resources": [
+        {
+          "title": "Computer network diagrams reference",
+          "url": "https://www.cloudflare.com/learning/network-layer/what-is-a-network/",
+          "reason": "Background for the diagrams in the assignment."
+        }
+      ]
     }
   ],
   "warnings": []

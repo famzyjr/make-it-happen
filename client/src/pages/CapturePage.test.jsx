@@ -90,6 +90,35 @@ describe("Capture review workflow", () => {
     expect(service.extractCaptureText).toHaveBeenCalledWith(authApi.session, "Prepare the showcase by Thursday.");
   });
 
+  it("shows AI-generated subtasks and safe resource links, and drops unsafe links", async () => {
+    service.extractCaptureText.mockResolvedValueOnce({ drafts: [{
+      title: "Improve my CV",
+      description: "Tailor it for a graduate role.",
+      subtasks: [{ title: "List recent projects", estimated_minutes: 20 }],
+      resources: [
+        { title: "Resume guide", url: "https://www.indeed.com/career-advice/resumes-cover-letters", reason: "Practical advice." },
+        { title: "Duplicate guide", url: "https://www.indeed.com/career-advice/resumes-cover-letters/", reason: "Duplicate." },
+        { title: "Unsafe link", url: "javascript:alert(1)", reason: "Unsafe." },
+        { title: "Plain HTTP", url: "http://example.com", reason: "Not HTTPS." },
+      ],
+    }], warnings: [] });
+    renderCapture();
+    fireEvent.change(screen.getByLabelText("Paste or type notes"), { target: { value: "Improve my CV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Extract tasks with AI" }));
+
+    expect(await screen.findByDisplayValue("Improve my CV")).toBeTruthy();
+    expect(screen.getByDisplayValue("List recent projects")).toBeTruthy();
+    expect(screen.getByLabelText("Select subtask 1 for Improve my CV").checked).toBe(false);
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toContain("Resume guide");
+    expect(links[0].href).toBe("https://www.indeed.com/career-advice/resumes-cover-letters");
+    expect(links[0].target).toBe("_blank");
+    expect(links[0].rel).toBe("noopener noreferrer");
+    expect(screen.queryByText("Unsafe link")).toBeNull();
+    expect(screen.queryByText("Plain HTTP")).toBeNull();
+  });
+
   it("keeps extraction errors recoverable and preserves source content", async () => {
     service.extractCaptureText.mockRejectedValueOnce(new Error("AI service unavailable"));
     renderCapture();

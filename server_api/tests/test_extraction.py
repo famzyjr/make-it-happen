@@ -21,7 +21,7 @@ REQUEST = {"text": "Review the notes", "timezone": "Africa/Lagos"}
 
 def draft(**changes):
     return {"title": "Review the notes", "description": "", "due_date": None,
-            "warnings": [], **changes}
+            "warnings": [], "subtasks": [], "resources": [], **changes}
 
 
 def envelope(*drafts, warnings=None):
@@ -130,6 +130,61 @@ def test_provider_output_rejected(api, auth, fake_provider, raw):
 def test_output_titles_are_trimmed(api, auth, fake_provider):
     fake_provider.raw = json.dumps(envelope(draft(title="  Review notes  ")))
     assert api.post(ENDPOINT, json=REQUEST, headers=auth).json()["drafts"][0]["title"] == "Review notes"
+
+
+def test_subtasks_and_resources_are_returned(api, auth, fake_provider):
+    result = envelope(draft(
+        title="Improve my CV",
+        subtasks=[
+            {"title": "List recent projects", "estimated_minutes": 20},
+            {"title": "Tailor the summary", "estimated_minutes": None},
+        ],
+        resources=[{
+            "title": "Resume guide",
+            "url": "https://www.indeed.com/career-advice/resumes-cover-letters",
+            "reason": "Practical advice for structuring a resume.",
+        }],
+    ))
+    fake_provider.raw = json.dumps(result)
+    response = api.post(ENDPOINT, json=REQUEST, headers=auth)
+    assert response.status_code == 200
+    assert response.json() == result
+    call = fake_provider.calls[0]
+    prompt = call["system_instruction"]
+    for phrase in ("subtasks", "absolute HTTPS", "one to three", "source material", "Do not browse"):
+        assert phrase in prompt
+    properties = call["schema"]["$defs"]["TaskDraft"]["properties"]
+    assert properties["subtasks"]["maxItems"] == 5
+    assert properties["resources"]["maxItems"] == 3
+
+
+def test_unsafe_and_duplicate_enrichments_are_dropped(api, auth, fake_provider):
+    valid_url = "https://www.indeed.com/career-advice/resumes-cover-letters"
+    fake_provider.raw = json.dumps(envelope(draft(
+        title="Improve my CV",
+        subtasks=[
+            {"title": "Improve my CV", "estimated_minutes": 5},
+            {"title": "List recent projects", "estimated_minutes": 20},
+            {"title": "List recent projects", "estimated_minutes": 30},
+            {"title": "a", "estimated_minutes": 10},
+        ],
+        resources=[
+            {"title": "CV guide", "url": valid_url, "reason": "Practical advice."},
+            {"title": "Duplicate", "url": valid_url + "/", "reason": "Duplicate."},
+            {"title": "Plain HTTP", "url": "http://example.com", "reason": "No TLS."},
+            {"title": "Script", "url": "javascript:alert(1)", "reason": "Unsafe."},
+            {"title": "Private IP", "url": "https://127.0.0.1/private", "reason": "Not public."},
+            {"title": "Recipe", "url": "https://www.allrecipes.com/", "reason": "Recipes."},
+            {"title": "Extra", "url": "https://www.example.org/", "reason": "Extra."},
+        ],
+    )))
+    response = api.post(ENDPOINT, json=REQUEST, headers=auth)
+    assert response.status_code == 200
+    result = response.json()["drafts"][0]
+    assert [subtask["title"] for subtask in result["subtasks"]] == ["List recent projects"]
+    assert [resource["url"] for resource in result["resources"]] == [
+        valid_url, "https://www.allrecipes.com/", "https://www.example.org/",
+    ]
 
 
 @pytest.mark.parametrize("code,status", [
@@ -245,6 +300,8 @@ def test_openapi_contract(api):
     assert models["ExtractRequest"]["required"] == ["text", "timezone"]
     assert models["ExtractRequest"]["properties"]["text"]["maxLength"] == 10000
     assert set(models["TaskDraft"]["required"]) == {"title", "description", "due_date", "warnings"}
+    assert models["TaskDraft"]["properties"]["subtasks"]["maxItems"] == 5
+    assert models["TaskDraft"]["properties"]["resources"]["maxItems"] == 3
     assert models["ExtractionResponse"]["properties"]["drafts"]["maxItems"] == 5
     assert "30 seconds" in operation["description"]
 

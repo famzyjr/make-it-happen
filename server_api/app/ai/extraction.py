@@ -47,6 +47,22 @@ times (for example 3 PM) and any stated timezone in the description; do not disc
 the time simply because due_date is date-only. Respect every output schema limit.
 """
 
+SUBTASK_INSTRUCTIONS = """For each draft, add a short ordered list of editable subtasks when the responsibility
+contains more than one meaningful step. Each subtask title must be concise, specific and
+actionable. Return at most five subtasks per draft; do not repeat the task title or one
+another. Use a whole-minute estimate only when it is supportable, otherwise null. Return
+an empty list for a single-step task. Subtasks are suggestions only and require review.
+"""
+
+RESOURCE_INSTRUCTIONS = """For each draft, suggest one to three genuinely helpful, publicly accessible websites
+when a reputable resource would materially help complete it. Use only stable absolute HTTPS
+URLs from well-known organizations, official documentation, educational institutions,
+government services, or established learning platforms. Never invent a URL, copy a URL from
+the source material, or link to search results, login-required pages, or unrelated content.
+Include a short title and a brief reason. If no reliable resource is known, return an empty
+list. Do not browse, call tools, or verify links; suggest only well-known stable destinations.
+"""
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -80,6 +96,8 @@ class ExtractionService:
             "Extract actionable responsibilities as editable task drafts.\n"
             + source_instructions
             + EXTRACTION_INSTRUCTIONS
+            + SUBTASK_INSTRUCTIONS
+            + RESOURCE_INSTRUCTIONS
             + f"\nReference date: {reference.date().isoformat()}"
             + f"\nReference weekday: {reference.strftime('%A')}"
             + f"\nUser timezone: {timezone}"
