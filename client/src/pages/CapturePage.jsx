@@ -5,6 +5,7 @@ import {
   Camera,
   FileText,
   Image as ImageIcon,
+  ExternalLink,
   Plus,
   Sparkles,
   Trash2,
@@ -28,6 +29,7 @@ import { Badge, Button, Card, FormControl } from "../components/ui/Primitives";
 const MAX_FILE_BYTES = 5_000_000;
 const MAX_TEXT_LENGTH = 10_000;
 const MAX_SUBTASKS = 8;
+const MAX_RESOURCES = 3;
 const CATEGORIES = ["personal", "education", "work", "project", "other"];
 const PRIORITIES = ["low", "medium", "high"];
 const CAPTURE_MODE_DETAILS = {
@@ -39,6 +41,27 @@ const CAPTURE_MODE_DETAILS = {
 
 function createId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+}
+
+function normalizeResources(resources) {
+  const normalized = [];
+  const seen = new Set();
+  for (const resource of Array.isArray(resources) ? resources : []) {
+    let url = "";
+    try {
+      const parsed = new URL(typeof resource?.url === "string" ? resource.url : "");
+      if (parsed.protocol === "https:" && parsed.hostname.includes(".")) url = parsed.href;
+    } catch {
+      // Ignore malformed or non-HTTPS link suggestions.
+    }
+    if (!url || seen.has(url.replace(/\/+$/, ""))) continue;
+    seen.add(url.replace(/\/+$/, ""));
+    const title = typeof resource?.title === "string" ? resource.title.trim() : "";
+    const reason = typeof resource?.reason === "string" ? resource.reason.trim() : "";
+    normalized.push({ id: createId(), title: title || url, url, reason });
+    if (normalized.length === MAX_RESOURCES) break;
+  }
+  return normalized;
 }
 
 function normalizeDraft(draft) {
@@ -58,6 +81,7 @@ function normalizeDraft(draft) {
       estimatedMinutes: subtask.estimated_minutes ?? subtask.estimatedMinutes ?? "",
       selected: false,
     })),
+    resources: normalizeResources(draft.resources),
   };
 }
 
@@ -385,13 +409,13 @@ export default function CapturePage() {
 
   return (
     <section className="space-y-6">
-      <PageHeader title="Capture" description="Turn a note, photo or document into task drafts. Nothing is saved until you confirm it." />
+      <PageHeader title="Capture" description="Turn a note, photo or document into task drafts, suggested subtasks and helpful links. Nothing is saved until you confirm it." />
       {captureMode && <Feedback tone="info">{CAPTURE_MODE_DETAILS[captureMode]}</Feedback>}
 
       <Card className="space-y-5 p-4 sm:p-6">
         <div>
           <h2 className="text-lg font-semibold text-ink">Start with what’s on your mind</h2>
-          <p className="mt-1 text-sm leading-6 text-muted">AI can suggest tasks from your content. Review and edit every draft before anything is saved.</p>
+          <p className="mt-1 text-sm leading-6 text-muted">AI can suggest tasks, subtasks and useful websites from your content. Review and edit every draft before anything is saved.</p>
         </div>
         <div className="space-y-3">
           <FormControl
@@ -530,6 +554,25 @@ export default function CapturePage() {
                     </div>
                   ))}
                 </div>
+                {draft.resources?.length > 0 && (
+                  <div className="space-y-3 rounded-xl border border-line bg-page p-3 sm:p-4">
+                    <div>
+                      <h3 className="font-semibold text-ink">Helpful resources</h3>
+                      <p className="text-xs text-muted">AI suggestions only. These links are not saved with the task.</p>
+                    </div>
+                    <ul className="space-y-3">
+                      {draft.resources.map((resource) => (
+                        <li key={resource.id}>
+                          <a href={resource.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2">
+                            {resource.title}
+                            <ExternalLink size={14} aria-hidden="true" />
+                          </a>
+                          {resource.reason && <p className="mt-1 text-sm text-muted">{resource.reason}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
                   <Button variant="secondary" disabled={isSaving || !draft.title.trim()} onClick={() => void confirmSelected(draft.id)}>{isSaving ? "Saving…" : "Save this task"}</Button>
                 </div>

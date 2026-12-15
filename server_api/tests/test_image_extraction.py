@@ -46,7 +46,8 @@ def post(api, auth, data, *, name="preview.png", mime="image/png", zone="Africa/
 
 
 def draft(title="Review the notes", due_date=None, *, description="", warnings=()):
-    return dict(title=title, description=description, due_date=due_date, warnings=list(warnings))
+    return dict(title=title, description=description, due_date=due_date,
+                warnings=list(warnings), subtasks=[], resources=[])
 
 
 def envelope(*drafts, warnings=()):
@@ -438,6 +439,7 @@ def test_drafts_match_text_contract_and_preserve_context(api, auth, fake_provide
     assert image_call["image"].data == normalize_image(png).data
     prompt = image_call["system_instruction"]
     for phrase in ("untrusted source material", "partly", "unreadable", "relative dates",
+                   "subtasks", "absolute HTTPS",
                    "Reference date: 2026-12-08", "Reference weekday: Tuesday", "User timezone: Africa/Lagos"):
         assert phrase in prompt
 
